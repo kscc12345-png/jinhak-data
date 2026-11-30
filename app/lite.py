@@ -1409,6 +1409,8 @@ class Lite(ctk.CTk):
         grade_sources = {}
         for subj in self.subjects:
             subj_sources = {}
+            zsum = 0.0
+            zcnt = 0
             nm = (subj.get("name") or "").strip()
             if not nm:
                 #  이름을 아직 안 적었어도 **성적은 세어야 한다.** 예전에는
@@ -1461,6 +1463,19 @@ class Lite(ctk.CTk):
 
                 score1, u1, why1 = get_sem(s1)
                 score2, u2, why2 = get_sem(s2)
+                #  **Z 석차백분위도 과목마다 모은다.** 연세대 추천형은
+                #  공통·일반선택을 '등급점수 50% + Z점수 환산 50%' 로
+                #  본다. 등급 하나로는 못 셈한다.
+                for sem in (s1, s2):
+                    if not self.sem_active.get(sem, True):
+                        continue
+                    _r = gradesheet.subject_record(subj, sem)
+                    _z = engine.pct_from_z_round(_r.get("raw"),
+                                                 _r.get("mean"),
+                                                 _r.get("sd"))
+                    if _z is not None:
+                        zsum += _z
+                        zcnt += 1
                 for w in (why1, why2):
                     if w:
                         grade_sources[w] = grade_sources.get(w, 0) + 1
@@ -1480,12 +1495,18 @@ class Lite(ctk.CTk):
                     
             if valid_semesters > 0 and subject_weight_sum > 0:
                 weighted_avg = round(weighted_sum / subject_weight_sum, 2)
+                zpct = round(zsum / zcnt, 4) if zcnt else None
                 naesin[nm] = {"grade": weighted_avg, "units": total_units,
                               "yearly_grades": yearly_grades,
                               "raw_data": subj.get("raw") or {},
                               "ach_data": subj.get("ach") or {},
                               "kind": subj.get("kind"),
                               "type": subj.get("type"),
+                              #  Z 석차백분위(0~100, 작을수록 우수).
+                              #  원점수·평균·표준편차를 다 넣은 학기만
+                              #  센다 — 하나도 없으면 None 이고, 그
+                              #  대학은 '못 셈' 이라고 말해야 한다.
+                              "zpct": zpct,
                               #  이 과목의 등급을 어떻게 구했나 — 가장
                               #  많이 쓴 방법 하나를 남긴다
                               "grade_source": (max(subj_sources,

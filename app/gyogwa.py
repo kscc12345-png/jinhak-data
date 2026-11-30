@@ -334,6 +334,67 @@ def subject_type(rec):
     return u"일반선택"          # 성적표에서 안 고르면 가장 흔한 쪽
 
 
+#  석차등급이 뜻하는 석차백분율(연세대 인쇄 58쪽 표).
+#  Z 로 낸 석차백분율이 이 값을 넘으면(= 더 나쁘면) 이 값을 쓴다.
+#  Z 가 학생을 제 등급보다 나쁘게 만들지 못하게 막는 자리다.
+GRADE_PCT = {1: 0.04, 2: 0.11, 3: 0.23, 4: 0.40,
+             5: 0.60, 6: 0.77, 7: 0.89, 8: 0.96, 9: 1.00}
+
+
+def z_score_of(rec, grade):
+    """Z 점수 환산점수 = 100 × (1 − 석차백분율).
+
+    연세대 추천형 — 공통·일반선택을 '등급점수 50% + Z점수 환산 50%' 로
+    본다(인쇄 57쪽). 원점수·평균·표준편차가 있어야 하므로, 학생이 그
+    칸을 안 채웠으면 **셀 수 없다**. 지어내지 않고 None 을 돌려준다.
+
+    요강은 한 가지를 더 적는다 — Z 로 낸 석차백분율이 그 과목 석차등급의
+    범위를 넘으면 등급 쪽을 쓴다. 성적표에 원점수를 유난히 낮게 받은
+    과목 하나가 Z 때문에 통째로 무너지는 것을 막는 장치다.
+    """
+    if not isinstance(rec, dict):
+        return None
+    z = rec.get("zpct")
+    if not isinstance(z, (int, float)):
+        return None
+    pct = float(z) / 100.0
+    if isinstance(grade, (int, float)):
+        cap = GRADE_PCT.get(int(round(float(grade))))
+        if cap is not None and pct > cap:
+            pct = cap
+    return 100.0 * (1.0 - pct)
+
+
+def _one_part(student_gyogwa, subs, use, scale, ach_scale, univ,
+              ignore_units):
+    """한 묶음(또는 묶음 안의 한 몫)을 그 지표로 셈한다."""
+    use = (use or "").strip()
+    if use == u"성취도":
+        #  성취도 표가 없으면 지어내지 않고 버린다 — 남은 몫 비율로 간다
+        if not ach_scale:
+            return None, []
+        return reflected_avg(student_gyogwa, subs, univ=univ,
+                             ignore_units=ignore_units,
+                             scale=scale, ach_scale=ach_scale)
+    if use == u"Z환산":
+        #  **원점수·평균·표준편차를 안 넣은 학생은 셀 수 없다.**
+        num = den = 0.0
+        used = []
+        for nm in subs:
+            g, un = _get(student_gyogwa, nm, univ=univ)
+            v = z_score_of(student_gyogwa.get(nm), g)
+            if v is None:
+                continue
+            if ignore_units:
+                un = 1
+            num += v * un
+            den += un
+            used.append(nm)
+        return ((num / den) if den else None), used
+    return reflected_avg(student_gyogwa, subs, univ=univ,
+                         ignore_units=ignore_units, scale=scale)
+
+
 def type_mix_score(student_gyogwa, subjects, blocks, scale,
                    ach_scale=None, univ=None, ignore_units=False):
     """**과목 유형마다 다른 비율**로 묶어 셈한다.
@@ -377,17 +438,31 @@ def type_mix_score(student_gyogwa, subjects, blocks, scale,
                             univ=univ)
         if not subs:
             continue
-        #  '성취도' 묶음은 성취도 표로만 매긴다. 성취도 표가 없으면
-        #  지어내지 않고 그 묶음을 버린다 — 남은 묶음 비율로 간다.
-        if (blk.get("use") or "").strip() == u"성취도":
-            if not ach_scale:
-                continue
-            a, u2 = reflected_avg(student_gyogwa, subs, univ=univ,
-                                  ignore_units=ignore_units,
-                                  scale=scale, ach_scale=ach_scale)
+        #  **한 묶음 안에서 지표를 또 나누는 대학이 있다.** 연세대
+        #  추천형은 공통·일반선택을 '등급점수 50% + Z점수 환산 50%' 로
+        #  본다. 그래서 묶음이 `parts` 를 가질 수 있다.
+        parts = blk.get("parts")
+        if parts:
+            pn = pd = 0.0
+            u2 = []
+            for pt in parts:
+                try:
+                    pw = float(pt.get("weight") or 0)
+                except (TypeError, ValueError):
+                    pw = 0.0
+                if pw <= 0:
+                    continue
+                pa, pu = _one_part(student_gyogwa, subs, pt.get("use"),
+                                   scale, ach_scale, univ, ignore_units)
+                if pa is None:
+                    continue
+                pn += pa * pw
+                pd += pw
+                u2 = u2 or pu
+            a = (pn / pd) if pd else None
         else:
-            a, u2 = reflected_avg(student_gyogwa, subs, univ=univ,
-                                  ignore_units=ignore_units, scale=scale)
+            a, u2 = _one_part(student_gyogwa, subs, blk.get("use"),
+                              scale, ach_scale, univ, ignore_units)
         if a is None:
             continue
         num += a * w

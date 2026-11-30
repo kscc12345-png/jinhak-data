@@ -175,6 +175,28 @@ def pct_from_z(raw, mean, sd):
     return round(100.0 * (1.0 - _norm_cdf(z)), 3)
 
 
+#  연세대가 적어 둔 Z 규칙 — 소수 첫째 자리까지 반올림하고, 3.0 을
+#  넘거나 -3.0 보다 작으면 각각 3.0 · -3.0 으로 본다(인쇄 57쪽).
+#  우리 `pct_from_z` 는 반올림 없이 ±4 로 자르므로 값이 조금 다르다.
+#  대학이 적은 규칙이 있으면 그 규칙을 쓴다.
+def pct_from_z_round(raw, mean, sd, clamp=3.0, nd=1):
+    """원점수·평균·표준편차 → 석차백분율(0~100, 작을수록 우수).
+
+    Z 를 반올림한 뒤 표준정규로 넘긴다 — 요강이 싣는 Z-석차백분율
+    표(3.0→0.0013, 1.5→0.0668, 0.0→0.5000 …)가 그렇게 만들어졌다.
+    """
+    try:
+        r, m, sd_ = float(raw), float(mean), float(sd)
+    except (TypeError, ValueError):
+        return None
+    if sd_ <= 0:
+        return None
+    z = (r - m) / sd_
+    z = max(-clamp, min(clamp, z))
+    z = round(z, nd)
+    return round(100.0 * (1.0 - _norm_cdf(z)), 4)
+
+
 def guess_five(subjects):
     """성적표가 스스로 말하는 등급 체계. (5등급인가, 근거).
 
