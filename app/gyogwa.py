@@ -274,6 +274,53 @@ def subject_score(rec, grade, scale, ach_scale=None):
     return scale_score(grade, scale)
 
 
+def has_seokcha(rec):
+    """성적표에 **석차등급이 실제로 적혀 있던** 과목인가.
+
+    `grade` 가 찼는지로는 못 가린다 — 우리는 성취도·원점수에서 추정해
+    늘 채우기 때문이다. 어떻게 구했는지(`grade_source`)를 봐야 한다.
+
+    **모르면 있다고 본다.** 옛 저장본에는 이 표시가 없다. 없다고 보면
+    멀쩡한 과목이 평균에서 통째로 빠진다.
+    """
+    if not isinstance(rec, dict):
+        return True
+    src = (rec.get("grade_source") or "").strip()
+    return (not src) or src == "seokcha"
+
+
+def filter_subjects(student_gyogwa, subjects, g):
+    """요강이 '이런 과목은 안 본다' 고 적은 것을 걸러 낸다.
+
+    두 가지다.
+
+      `seokcha_only`  석차등급이 적힌 과목만 (건국대 '진로선택과목은
+                      정성평가로만 반영', 중앙대 논술 '석차등급이 없는
+                      과목은 반영하지 않음'). **2028학년도에는 이것이
+                      거의 모든 대학의 규칙이 된다** — 사회·과학 융합선택
+                      9과목에 석차등급이 안 적히고, 그 과목을 아예 안
+                      보는 대학이 2028 전형계획에만 일곱 곳이다.
+      `type_mix`      비율을 매긴 유형만 본다. 거기 없는 유형은 그
+                      대학이 안 보는 과목이다.
+
+    **평균 등급도 같이 걸러야 한다.** 점수에서만 빼면 학생은 '반영교과
+    평균 2.3등급' 을 보면서 그 평균에 안 들어간 과목으로 계산된 점수를
+    본다.
+    """
+    out = subjects
+    if g.get("seokcha_only"):
+        out = [s for s in out if has_seokcha(student_gyogwa.get(s))]
+    mix = g.get("type_mix")
+    if mix:
+        want = set()
+        for blk in mix:
+            want |= set(blk.get("types") or [])
+        if want:
+            out = [s for s in out
+                   if subject_type(student_gyogwa.get(s)) in want]
+    return out
+
+
 def subject_type(rec):
     """이 과목이 공통인가 일반선택인가 진로선택인가 융합선택인가.
 
@@ -539,6 +586,9 @@ def evaluate(track, student_gyogwa, univ=None, unit=None, grade_system=9):
             #  반영교과(교과군) → 학생이 가진 과목으로 펼친다.
             #  이걸 안 하면 학생의 선택과목(물리학Ⅰ·생활과윤리 …)이 통째로 빠진다.
             subs = expand_subjects(student_gyogwa, g.get("subjects") or [])
+        #  요강이 '안 본다' 고 적은 과목을 **상위 N과목을 고르기 전에**
+        #  걷어낸다. 나중에 빼면 이미 그 과목이 자리를 차지한 뒤다.
+        subs = filter_subjects(student_gyogwa, subs, g)
         if "selection_rules" in g:
             subs = apply_selection_rules(student_gyogwa, subs, g["selection_rules"], univ=univ)
         #  '상위 N과목만' 은 교과군을 가리지 않고 성적 순으로 고른다
