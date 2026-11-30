@@ -363,6 +363,18 @@ def type_mix_score(student_gyogwa, subjects, blocks, scale,
             continue
         subs = [s for s in subjects
                 if subject_type(student_gyogwa.get(s)) in want]
+        #  **묶음마다 반영교과가 다를 수 있다.** 경희대는 공통·일반선택에
+        #  한국사를 넣고 진로선택에는 안 넣는다.
+        if blk.get("subjects"):
+            keep = set(expand_subjects(student_gyogwa, blk["subjects"]))
+            subs = [s for s in subs if s in keep]
+        #  **'그 유형 중 상위 N과목' 은 유형을 가린 뒤에 고른다.**
+        #  경희대 '진로선택 국·영·수·사·과 교과 중 상위 3개 과목'.
+        #  2028학년도에는 이 모양이 흔해진다 — 아주대 융합선택 상위 5,
+        #  단국대·인하대 상위 3.
+        if blk.get("top_n"):
+            subs = take_top(student_gyogwa, subs, int(blk["top_n"]),
+                            univ=univ)
         if not subs:
             continue
         #  '성취도' 묶음은 성취도 표로만 매긴다. 성취도 표가 없으면
