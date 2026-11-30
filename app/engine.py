@@ -41,6 +41,22 @@ _5TO9 = {1: 1.8, 2: 3.0, 3: 5.0, 4: 7.0, 5: 8.3}
 # 성취도(A/B/C) → 석차등급 근사 환산 (대학별 상이, 기본 참고값)
 ACHIEVEMENT_TO_GRADE = {"A": 1.5, "B": 3.5, "C": 5.5}
 
+#  **성취도 참고값을 백분위로 적어 둔다.** 위의 1.5/3.5/5.5 는 9등급
+#  자리의 값이라, 학생이 5등급제면 쓸 수 없다. 백분위로 적어 두면
+#  어느 체계로든 펴진다 — 9등급으로 되돌리면 정확히 1.5/3.5/5.5 다.
+#
+#  D·E 는 2022 개정의 5단계 성취평가에만 나온다. 분포 없이 D·E 를
+#  빼 버리면 **나쁜 과목이 평균에서 빠져 학생이 좋아 보인다** — 위험한
+#  쪽이다. 그래서 넉넉히 나쁘게 잡아 둔다. 어차피 '참고값' 이라고
+#  적히고, 성취도 비율이나 원점수를 넣으면 이 값은 안 쓰인다.
+ACH_PCT = {"A": 4.75, "B": 24.25, "C": 59.25, "D": 80.0, "E": 93.0}
+
+
+def achievement_grade(level, scale=9):
+    """성취도 → 그 **등급 체계**의 등급(참고값)."""
+    p = ACH_PCT.get((level or "").strip().upper())
+    return grade_from_pct(p, scale) if p is not None else None
+
 def convert_achievement(level):
     """성취도(A/B/C)를 석차등급으로 근사 환산."""
     if isinstance(level, str):
@@ -199,8 +215,9 @@ def subject_grade(rec, scale=9):
     if p is not None:
         return grade_from_pct(p, scale), "zscore"
     a = (rec.get("ach") or "").strip().upper()
-    if a in ACHIEVEMENT_TO_GRADE:
-        return ACHIEVEMENT_TO_GRADE[a], "fixed"
+    g = achievement_grade(a, scale)
+    if g is not None:
+        return g, "fixed"
     return None, None
 
 
@@ -694,7 +711,15 @@ def jeongsi_band(unit, student, js_spec=None):
 def eval_unit(univ, track, unit, student):
     rule = model.resolve_suneung(univ, track, unit)
     su = suneung.evaluate(rule, student.get("suneung", {}))
-    gy = gyogwa.evaluate(track, student.get("naesin", {}), univ=univ, unit=unit)
+    #  **못 건 조건은 걸었다고도, 안 걸었다고도 말하지 않으면 안 된다.**
+    #  2028 수능에는 수학 선택과목이 없어 '미적분·기하 응시자' 조건을
+    #  적용할 수 없다. 조용히 넘기면 학생은 그 조건이 지켜진 줄 안다.
+    if (suneung.is_2022(student.get("suneung", {}))
+            and suneung.has_math_select_cond(rule)):
+        su = dict(su)
+        su["detail"] = (su.get("detail") or "") + " " + suneung.NOTE_2022
+    gy = gyogwa.evaluate(track, student.get("naesin", {}), univ=univ, unit=unit,
+                         grade_system=int(student.get("grade_system") or 9))
     # 계열 적합성
     gy_ok = True
     if student.get("gyeyeol") and unit.get("gyeyeol") and unit["gyeyeol"] != "공통":

@@ -20,6 +20,41 @@ def _tamgu_grade(student, mode):
     return min(g)  # best1 (상위 1과목)
 
 
+#  2028학년도 수능(2022 개정 교육과정)은 **선택과목이 없다.**
+#  국어·수학·탐구 모두 공통으로 치르고, 수학 출제범위는 대수·미적분Ⅰ·
+#  확률과통계로 고정이다(심화수학 미도입). 탐구는 통합사회·통합과학을
+#  모두 치른다.
+#
+#  그래서 2027학년도 요강의 '미적분 또는 기하 응시자' 같은 조건은
+#  **그 학생에게는 있을 수 없는 조건**이다. 그대로 걸면 확률과통계를
+#  고른 2022 개정 학생에게 '수학 선택과목 제한 미충족' 이라며 225줄을
+#  막는다(그 중 116줄은 원래 통과였다). 갈 수 있는 곳을 못 간다고
+#  읽는 쪽이다.
+SUNEUNG_2022 = 2022
+
+
+def is_2022(student):
+    """이 학생이 2028학년도 수능(통합형) 체제인가."""
+    try:
+        return int((student or {}).get("suneung_system") or 0) == SUNEUNG_2022
+    except (TypeError, ValueError):
+        return False
+
+
+def has_math_select_cond(rule):
+    """이 규칙 어딘가에 수학 선택과목 조건이 있나(묶음 규칙도 훑는다)."""
+    if not isinstance(rule, dict):
+        return False
+    if rule.get("math_restrict") or rule.get("max_by_math"):
+        return True
+    return any(has_math_select_cond(c) for c in (rule.get("conditions") or []))
+
+
+NOTE_2022 = ("[이 대학이 적은 '수학 선택과목' 조건은 2027학년도 요강의 "
+             "것입니다 — 2028학년도 수능은 선택과목이 없어 적용하지 "
+             "않았습니다]")
+
+
 def _max_for(rule, student):
     """수학 선택과목에 따라 기준 등급이 달라지는 경우를 반영한다.
 
@@ -30,7 +65,7 @@ def _max_for(rule, student):
     """
     mx = rule["max"]
     mbm = rule.get("max_by_math")
-    if isinstance(mbm, dict):
+    if isinstance(mbm, dict) and not is_2022(student):
         sel = (student.get("수학선택") or "").replace(" ", "")
         for k, v in mbm.items():
             if k.replace(" ", "") == sel:
@@ -68,7 +103,7 @@ def _area_grade(student, area, rule):
         return _tamgu_grade(student, rule.get("tamgu", "best1"))
     if area == "수학":
         restrict = rule.get("math_restrict")
-        if restrict:
+        if restrict and not is_2022(student):
             sel = student.get("수학선택")
             if sel:
                 allowed = restrict + (["미적분Ⅱ"] if "미적분" in restrict else [])

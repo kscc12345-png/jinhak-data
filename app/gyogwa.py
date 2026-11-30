@@ -220,12 +220,145 @@ def take_top(student_gyogwa, subjects, n, univ=None):
     return [x for x in subjects if x in keep]
 
 
+def achievement_of(rec):
+    """이 과목의 성취도 한 글자.
+
+    성적표는 학기마다 성취도를 준다(`ach_data`). 과목 하나로 묶을 때는
+    **가장 많이 받은 것**을 쓰고, 같으면 나중 학기 것을 쓴다.
+    """
+    if not isinstance(rec, dict):
+        return ""
+    one = rec.get("ach") or rec.get("achievement")
+    if isinstance(one, str) and one.strip():
+        return one.strip().upper()
+    data = rec.get("ach_data")
+    if not isinstance(data, dict):
+        return ""
+    cnt, last = {}, ""
+    for k in sorted(data):
+        v = (data.get(k) or "")
+        v = v.strip().upper() if isinstance(v, str) else ""
+        if not v:
+            continue
+        cnt[v] = cnt.get(v, 0) + 1
+        last = v
+    if not cnt:
+        return ""
+    best = max(cnt.values())
+    tied = [v for v, c in cnt.items() if c == best]
+    return last if last in tied else tied[0]
+
+
+def subject_score(rec, grade, scale, ach_scale=None):
+    """과목 하나의 환산점수.
+
+    **석차등급이 없는 과목은 성취도 표로 매긴다.** 대학이 그 표를 따로
+    주는데(아주대 A 100·B 98·C 90, 중앙대 진로선택 A 10.00·B 9.43·
+    C 8.86) 예전에는 성취도를 등급으로 추측해 등급표에 넣었다.
+
+    **'석차등급이 없다' 는 것을 `grade` 가 비었는지로 알 수 없다.**
+    우리는 성취도·원점수에서 등급을 추정해 `grade` 를 늘 채우기
+    때문이다. 그 등급을 어떻게 구했는지(`grade_source`)를 봐야 한다 —
+    'seokcha' 가 아니면 성적표에 석차등급이 없었다는 뜻이다.
+    """
+    if ach_scale and isinstance(rec, dict):
+        src = (rec.get("grade_source") or "").strip()
+        raw = rec.get("grade")
+        no_seokcha = (src and src != "seokcha") or raw in (None, "")
+        a = achievement_of(rec)
+        if no_seokcha and a and a in ach_scale:
+            try:
+                return float(ach_scale[a])
+            except (TypeError, ValueError):
+                pass
+    return scale_score(grade, scale)
+
+
+def subject_type(rec):
+    """이 과목이 공통인가 일반선택인가 진로선택인가 융합선택인가.
+
+    성적표의 '교과 종류' 칸이다. 2022 개정에서 융합선택이 더해져 넷이
+    됐고, **사회·과학 융합선택 9과목은 석차등급이 안 적힌다.**
+    """
+    if isinstance(rec, dict):
+        t = (rec.get("type") or "").strip()
+        if t:
+            return t
+    return u"일반선택"          # 성적표에서 안 고르면 가장 흔한 쪽
+
+
+def type_mix_score(student_gyogwa, subjects, blocks, scale,
+                   ach_scale=None, univ=None, ignore_units=False):
+    """**과목 유형마다 다른 비율**로 묶어 셈한다.
+
+    대학이 요강에 이렇게 적는다 —
+
+        중앙대   공통/일반선택 90%(석차등급) + 진로선택 10%(성취도)
+        이화여대 공통/일반선택 80% + 진로선택 20%
+        연세대   공통 30% + 일반선택 50% + 진로선택 20%
+
+    2028학년도에는 여기에 융합선택이 더해진다. 그 과목은 석차등급이
+    없어서 성취도로만 매기거나 아예 안 보는 대학으로 갈린다 — 그래서
+    묶음마다 '무엇으로 매기나(`use`)' 를 따로 적는다.
+
+    **성적이 없는 묶음은 빼고 남은 묶음의 비율로 본다.** 진로선택을
+    하나도 안 들은 학생 때문에 나머지까지 버릴 일은 아니다.
+    """
+    num = den = 0.0
+    used = []
+    for blk in blocks or []:
+        want = set(blk.get("types") or [])
+        try:
+            w = float(blk.get("weight") or 0)
+        except (TypeError, ValueError):
+            w = 0.0
+        if not want or w <= 0:
+            continue
+        subs = [s for s in subjects
+                if subject_type(student_gyogwa.get(s)) in want]
+        if not subs:
+            continue
+        #  '성취도' 묶음은 성취도 표로만 매긴다. 성취도 표가 없으면
+        #  지어내지 않고 그 묶음을 버린다 — 남은 묶음 비율로 간다.
+        if (blk.get("use") or "").strip() == u"성취도":
+            if not ach_scale:
+                continue
+            a, u2 = reflected_avg(student_gyogwa, subs, univ=univ,
+                                  ignore_units=ignore_units,
+                                  scale=scale, ach_scale=ach_scale)
+        else:
+            a, u2 = reflected_avg(student_gyogwa, subs, univ=univ,
+                                  ignore_units=ignore_units, scale=scale)
+        if a is None:
+            continue
+        num += a * w
+        den += w
+        used += u2
+    if den == 0:
+        return None, used
+    return num / den, used
+
+
 def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
-                  ignore_units=False):
-    """반영교과의 (이수단위 가중) 평균 등급.
+                  ignore_units=False, scale=None, ach_scale=None):
+    """반영교과의 (이수단위 가중) 평균.
 
     weights 가 있으면 교과군별 가중치를 함께 건다 —
     건국대 연기우수자의 '국어(50%), 영어(50%)' 같은 경우다.
+
+    **`scale` 을 주면 과목마다 환산점수를 내고 그 평균을 돌려준다.**
+    요강이 적는 그대로다 —
+
+        동국대(WISE)  Σ(과목별 등급점수 × 이수단위) ÷ Σ(반영교과 이수단위)
+        공주대        Σ(과목별 변환점수 × 이수단위) ÷ 반영한 이수단위 합계
+        충남대        과목등급점수 = 등급 점수 × 학점(단위)수
+        연세대        교과 이수단위 가중 평균하여 반영
+
+    예전에는 **평균 등급을 먼저 내고** 그 평균을 표에 넣었다. 표가
+    직선이면 같지만(충남대 100·90·80·70…) 휘어 있으면 다르다. 그리고
+    휘는 쪽이 늘 학생에게 후했다 — 한 과목이 나쁠 때 평균부터 내면
+    그 절벽이 가려진다. 78개 전형 중 54개가 달라지고, 한국외대·경희대는
+    만점의 5.5%였다.
     """
     num = den = 0.0
     used = []
@@ -233,6 +366,11 @@ def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
         g, u = _get(student_gyogwa, s, univ=univ)
         if g is None:
             continue
+        val = g
+        if scale is not None:
+            val = subject_score(student_gyogwa.get(s), g, scale, ach_scale)
+            if val is None:
+                continue
         if ignore_units:
             u = 1          # '이수단위 미적용'(동국대) — 과목마다 같은 무게
         if weights:
@@ -243,7 +381,7 @@ def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
             if w is None:
                 continue          # 가중치를 안 준 교과는 반영하지 않는다
             u = u * float(w)
-        num += g * u
+        num += val * u
         den += u
         used.append(s)
     if den == 0:
@@ -251,7 +389,8 @@ def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
     return num / den, used
 
 
-def group_avg(groups, student_gyogwa, univ=None, ignore_units=False):
+def group_avg(groups, student_gyogwa, univ=None, ignore_units=False,
+              scale=None, ach_scale=None):
     """묶음마다 상위 N과목을 골라 평균을 내고, 묶음 비율대로 합친다.
 
     배재대는 【국어·영어·수학】 에서 상위 5과목 50%,
@@ -271,7 +410,8 @@ def group_avg(groups, student_gyogwa, univ=None, ignore_units=False):
             #  '우수한 과목 순 5과목' — 교과군을 가리지 않고 성적 순이다
             subs = take_top(student_gyogwa, subs, int(n), univ=univ)
         a, u = reflected_avg(student_gyogwa, subs, univ=univ,
-                             ignore_units=ignore_units)
+                             ignore_units=ignore_units,
+                             scale=scale, ach_scale=ach_scale)
         w = blk.get("weight", 1)
         try:
             w = float(w)
@@ -285,6 +425,60 @@ def group_avg(groups, student_gyogwa, univ=None, ignore_units=False):
     if den == 0:
         return None, used
     return num / den, used
+
+
+def scale_system_of(scale):
+    """이 환산표가 **몇 등급제**인가. 표 자신에게 묻는다.
+
+    2022 개정 교육과정(2025년 고1~)은 석차등급이 5등급이다. 2028학년도
+    요강부터는 대학이 5칸짜리 표를 준다. 그때까지 우리가 가진 표는 전부
+    9칸이다(발행본 112개 전부).
+
+    **표를 5칸으로 다시 찍어 통일하면 안 된다.** 대학 표는 급간이 고르지
+    않다 — 서울시립대는 1~5등급이 100·99·98·97·96 으로 거의 평평하다가
+    6등급부터 90·80·70·0 으로 절벽이다. 5칸만 남기면 그 절벽이 직선으로
+    펴져, 만점 대비 최대 12.6% 가 어긋났다(112개 중 87개가 1% 이상).
+
+    그래서 표는 원본 그대로 두고, **학생 성적을 그 표의 체계로 옮긴다.**
+    2028 요강이 5칸으로 들어오면 그때는 옮길 일이 없어진다.
+    """
+    ks = [float(k) for k in (scale or {}) if str(k).replace(".", "").isdigit()]
+    if not ks:
+        return 9
+    return 9 if max(ks) >= 6 else 5
+
+
+def to_scale_system(student_gyogwa, src, dst):
+    """학생 내신을 **과목별로** 다른 등급 체계로 옮긴다.
+
+    평균을 낸 뒤에 옮기면 안 된다 — 환산이 직선이 아니라서 '과목별로
+    옮긴 뒤의 평균' 과 '평균을 옮긴 값' 이 다르다. 지금껏 화면 쪽에서
+    과목별로 옮겨 왔고, 그 자리를 여기로 가져왔을 뿐이다.
+    """
+    if src == dst or not student_gyogwa:
+        return student_gyogwa
+    if src == 5 and dst == 9:
+        conv = _engine().convert_5to9
+    else:
+        #  9 → 5 는 쓸 자리가 없다(대학 표가 5칸인데 학생이 9등급인
+        #  경우). 생기면 그때 근거를 갖고 넣는다 — 지금 지어내지 않는다.
+        return None
+    out = {}
+    for nm, v in student_gyogwa.items():
+        if not isinstance(v, dict):
+            out[nm] = v
+            continue
+        w = dict(v)
+        g = w.get("grade")
+        if isinstance(g, (int, float)):
+            w["grade"] = conv(g)
+        out[nm] = w
+    return out
+
+
+def _engine():
+    import engine
+    return engine
 
 
 def scale_score(avg_grade, scale):
@@ -304,9 +498,12 @@ def scale_score(avg_grade, scale):
     return None
 
 
-def evaluate(track, student_gyogwa, univ=None, unit=None):
+def evaluate(track, student_gyogwa, univ=None, unit=None, grade_system=9):
     """
     반환 dict(applies, avg_grade, score, max_score, pct, subjects, detail)
+
+    `grade_system` 은 **학생 성적이 몇 등급제인가**다(2022 개정이면 5).
+    표가 쓰는 체계와 다르면 과목별로 옮긴 뒤에 평균을 낸다.
     """
     g = track.get("gyogwa")
     if not g or track.get("method", {}).get("교과", 0) == 0:
@@ -314,6 +511,22 @@ def evaluate(track, student_gyogwa, univ=None, unit=None):
     #  계열·모집단위마다 반영교과가 다른 대학이 있다(동국대 인문=사회 /
     #  자연=과학). 이 모집단위에 맞는 설정을 먼저 고른다.
     g = spec_for(g, unit)
+    #  **이 표가 쓰는 등급 체계로 학생 성적을 옮긴다.**
+    #  예전에는 화면 쪽에서 전역 토글 하나로 모든 과목을 9등급으로
+    #  바꿔 엔진에 넘겼다. 그러면 표가 5칸인 대학이 생겼을 때 갈 곳이
+    #  없다. 표마다 묻고 표마다 옮기면, 2028 요강이 5칸으로 들어오는
+    #  순간 **옮길 일이 없어진다**.
+    want_sys = scale_system_of(g.get("scale"))
+    moved = None
+    orig_gyogwa = student_gyogwa
+    if grade_system != want_sys:
+        moved = to_scale_system(student_gyogwa, grade_system, want_sys)
+        if moved is None:
+            return {"applies": True, "avg_grade": None, "score": None,
+                    "detail": "%d등급 성적을 이 대학의 %d등급 표에 "
+                              "맞출 근거가 없습니다"
+                              % (grade_system, want_sys)}
+        student_gyogwa = moved
     #  묶음마다 상위 N과목을 골라 비율대로 합치는 대학(배재대)
     if g.get("groups"):
         avg, used = group_avg(g["groups"], student_gyogwa, univ=univ,
@@ -341,11 +554,44 @@ def evaluate(track, student_gyogwa, univ=None, unit=None):
                           for x in (blk.get("subjects") or [])])
         return {"applies": True, "avg_grade": None, "score": None,
                 "detail": f"반영교과({want}) 성적 미입력"}
+    #  **점수는 과목마다 환산하고 평균 낸다** — 요강이 적는 그대로다.
+    #  평균 등급(`avg`)은 학생에게 보여 주는 숫자로만 쓴다.
     scale = g.get("scale")
-    score = scale_score(avg, scale) if scale else None
+    score = None
+    if scale:
+        if g.get("type_mix"):
+            score, _ = type_mix_score(
+                student_gyogwa, used, g["type_mix"], scale,
+                ach_scale=g.get("ach_scale"), univ=univ,
+                ignore_units=bool(g.get("ignore_units")))
+        elif g.get("groups"):
+            score, _ = group_avg(g["groups"], student_gyogwa, univ=univ,
+                                 ignore_units=bool(g.get("ignore_units")),
+                                 scale=scale, ach_scale=g.get("ach_scale"))
+        else:
+            score, _ = reflected_avg(student_gyogwa, used, univ=univ,
+                                     weights=g.get("weights"),
+                                     ignore_units=bool(g.get("ignore_units")),
+                                     scale=scale, ach_scale=g.get("ach_scale"))
     mx = max((float(v) for v in scale.values()), default=None) if scale else None
     pct = round(score / mx * 100, 2) if (score is not None and mx) else None
+    #  **학생이 알아보는 숫자는 자기 체계의 평균이다.** 5등급 학생에게
+    #  '평균 3.00등급' 이라고만 하면 자기 성적이 아닌 것처럼 보인다.
+    #  점수는 대학 표의 체계로 내고, 평균은 둘 다 적는다.
+    own = None
+    if moved is not None and used:
+        own, _ = reflected_avg(orig_gyogwa, used, univ=univ,
+                               weights=g.get("weights"),
+                               ignore_units=bool(g.get("ignore_units")))
+    detail = (f"반영교과 평균 {own:.2f}등급({grade_system}등급 기준)"
+              if own is not None else f"반영교과 평균 {avg:.2f}등급")
+    if score is not None:
+        detail += f" → {score:.2f}/{mx:g}점({pct}%)"
+    if moved is not None:
+        detail += (f" [이 대학 표는 {want_sys}등급제라 과목별로 옮겨 "
+                   f"셈했습니다 — 2027학년도 요강 기준입니다]")
     return {"applies": True, "avg_grade": round(avg, 3), "score": score,
             "max_score": mx, "pct": pct, "subjects": used,
-            "detail": f"반영교과 평균 {avg:.2f}등급"
-                       + (f" → {score:.2f}/{mx:g}점({pct}%)" if score is not None else "")}
+            "avg_own": round(own, 3) if own is not None else None,
+            "grade_system": grade_system, "scale_system": want_sys,
+            "detail": detail}

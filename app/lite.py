@@ -1388,11 +1388,21 @@ class Lite(ctk.CTk):
     def _collect_student(self):
         self._save_year_entries(self.active_semester)
         self._save_tamgu()
-        st = {"gyeyeol": self.gye_var.get()}
+        #  5등급제 토글 하나가 '2022 개정 교육과정' 을 뜻한다. 내신이
+        #  5등급인 학생은 수능도 2028 통합형 체제다 — 두 가지가 같은
+        #  학년에서 함께 바뀌므로 토글을 둘로 나눌 이유가 없다.
+        _is22 = bool(self.five_var.get())
+        st = {"gyeyeol": self.gye_var.get(),
+              "grade_system": 5 if _is22 else 9}
         w = self.student["weights"]
         yrs = ["1", "2", "3"]
         tw = sum(w[y] for y in yrs) or 1
-        conv = engine.convert_5to9 if self.five_var.get() else (lambda g: g)
+        #  **여기서 9등급으로 바꾸지 않는다.** 예전에는 토글 하나로
+        #  모든 과목을 9등급으로 바꿔 엔진에 넘겼다. 그러면 대학 표가
+        #  5칸인 날(2028 요강)이 왔을 때 갈 곳이 없다. 학생 성적은
+        #  제 체계 그대로 두고, 체계가 몇인지만 적어 보낸다 —
+        #  옮기는 일은 전형마다 그 표를 보고 `gyogwa.evaluate` 가 한다.
+        conv = (lambda g: g)
         
         naesin = {}
         auto_n = 0
@@ -1434,7 +1444,10 @@ class Lite(ctk.CTk):
                         return None, 0, None
                     #  예전 자료에는 없는 칸이 있다 — get 으로 읽는다
                     rec = gradesheet.subject_record(subj, sem)
-                    score, why = engine.subject_grade(rec)
+                    #  **추정 등급도 학생 체계로 낸다.** 안 그러면 한
+                    #  평균 안에 5등급(석차)과 9등급(추정)이 섞인다.
+                    score, why = engine.subject_grade(
+                        rec, scale=5 if self.five_var.get() else 9)
                     #  5등급제 환산은 **석차등급에만** 건다. 나머지는
                     #  백분위에서 9등급으로 바로 계산한 값이다.
                     if score is not None and why == "seokcha":
@@ -1493,6 +1506,10 @@ class Lite(ctk.CTk):
         su["탐구1"] = tg[0] if tg else 3
         su["탐구2"] = tg[1] if len(tg) > 1 else (tg[0] if tg else 3)
         su["수학선택"] = self.math_var.get()
+        #  2028학년도 수능은 선택과목이 없다 — 엔진이 이 값으로
+        #  '미적분·기하 응시자' 조건을 적용할지 가린다.
+        if _is22:
+            su["suneung_system"] = 2022
         st["suneung"] = su
         def _f(v):
             try: return float(v) if str(v).strip() else None

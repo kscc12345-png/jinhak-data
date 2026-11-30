@@ -1,12 +1,12 @@
 {
-  "generated": "2026-10-04 13:33",
-  "version": "2.11.1",
-  "version_code": 2111,
+  "generated": "2026-11-30 09:30",
+  "version": "2.12.0",
+  "version_code": 2120,
   "min_version_code": 100,
   "mobile_version": "1.10.1",
   "mobile_version_code": 8,
   "mobile_min_version_code": 1,
-  "app_version": "dd68c0a57864",
+  "app_version": "c428a1e33441",
   "app_modules": [
     "assemble.py",
     "cryptobox.py",
@@ -21,8 +21,8 @@
     "suneung.py",
     "version.json"
   ],
-  "admin_version": "1.15.1",
-  "admin_version_code": 251,
+  "admin_version": "1.16.0",
+  "admin_version_code": 260,
   "admin_min_version_code": 100,
   "universities": [
     {
