@@ -249,7 +249,39 @@ def achievement_of(rec):
     return last if last in tied else tied[0]
 
 
-def subject_score(rec, grade, scale, ach_scale=None):
+def raw_score_of(rec, name, raw_scale):
+    """원점수 환산점수 — 학생이 **실제로 넣은** 원점수로만.
+
+    한국외대는 '등급 환산점수 또는 원점수 환산점수 중 상윗값' 을 쓴다
+    (인쇄 38쪽). 표가 교과마다 다르다 — 수학은 80점이 960점이고
+    나머지 교과는 85점이 960점이다. 그래서 표를 교과군으로 고른다
+    (`raw_scale` = {"수학": {...}, "*": {...}}, 열쇠는 '이 점수 이상').
+
+    `raw_data` 는 쓰지 않는다. 앱이 빈 칸을 50점으로 채워 보내므로,
+    그걸로 상윗값을 고르면 6~9등급 학생이 가짜 50점으로 올라간다.
+    """
+    if not raw_scale or not isinstance(rec, dict):
+        return None
+    r = rec.get("raw_avg")
+    if not isinstance(r, (int, float)):
+        return None
+    area = subject_area(name, rec.get("kind")) if name else None
+    tbl = raw_scale.get(area) or raw_scale.get("*")
+    if not tbl:
+        return None
+    best = None
+    for k, v in tbl.items():
+        try:
+            th, val = float(k), float(v)
+        except (TypeError, ValueError):
+            continue
+        if r >= th and (best is None or th > best[0]):
+            best = (th, val)
+    return best[1] if best else None
+
+
+def subject_score(rec, grade, scale, ach_scale=None, raw_scale=None,
+                  name=None):
     """과목 하나의 환산점수.
 
     **석차등급이 없는 과목은 성취도 표로 매긴다.** 대학이 그 표를 따로
@@ -271,7 +303,15 @@ def subject_score(rec, grade, scale, ach_scale=None):
                 return float(ach_scale[a])
             except (TypeError, ValueError):
                 pass
-    return scale_score(grade, scale)
+    sc = scale_score(grade, scale)
+    #  **석차등급이 있는 과목은 원점수 환산과 견줘 높은 쪽.**
+    #  과목별로 평균 낸 원점수로 고르므로, 학기마다 고르는 요강보다
+    #  조금 낮게 나올 수 있다 — 학생을 덜 좋게 보는 쪽이라 둔다.
+    if raw_scale and has_seokcha(rec):
+        rv = raw_score_of(rec, name, raw_scale)
+        if rv is not None and (sc is None or rv > sc):
+            return rv
+    return sc
 
 
 def has_seokcha(rec):
@@ -474,7 +514,8 @@ def type_mix_score(student_gyogwa, subjects, blocks, scale,
 
 
 def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
-                  ignore_units=False, scale=None, ach_scale=None):
+                  ignore_units=False, scale=None, ach_scale=None,
+                  raw_scale=None):
     """반영교과의 (이수단위 가중) 평균.
 
     weights 가 있으면 교과군별 가중치를 함께 건다 —
@@ -502,7 +543,8 @@ def reflected_avg(student_gyogwa, subjects, univ=None, weights=None,
             continue
         val = g
         if scale is not None:
-            val = subject_score(student_gyogwa.get(s), g, scale, ach_scale)
+            val = subject_score(student_gyogwa.get(s), g, scale, ach_scale,
+                                raw_scale=raw_scale, name=s)
             if val is None:
                 continue
         if ignore_units:
@@ -632,6 +674,49 @@ def scale_score(avg_grade, scale):
     return None
 
 
+def b_penalty_of(student_gyogwa, a_subjects, maxp, univ=None):
+    """반영교과 **밖의** 과목으로 깎는 점수.
+
+    연세대 추천형(인쇄 58쪽) —
+
+        반영과목 B 감점 = (B 중 석차등급 9등급 또는 성취도 C인 과목의
+                          이수단위 합) ÷ (B 이수단위 합) × 5
+
+    B 는 반영과목 A(국·수·영·사·과)를 뺀 나머지 전부다. 체육·예술·
+    기술가정·제2외국어·한문 같은 과목을 아예 안 본다고 생각하기 쉬운데,
+    **아주 못 받은 과목은 깎인다.**
+
+    석차등급이 있는 과목은 등급으로, 없는 과목(체육·예술·진로선택의
+    3단계 성취도)은 성취도 C 로 가린다. 과목별로 평균 낸 등급을 쓰므로
+    8.5 이상이면 9등급 학기가 섞였다고 보고 깎는다 — 학기마다 보는 요강
+    보다 조금 엄하게 나올 수 있다. 덜 좋게 보는 쪽이라 둔다.
+    """
+    a_set = set(a_subjects or [])
+    num = den = 0.0
+    hit = []
+    for nm, rec in (student_gyogwa or {}).items():
+        if nm in a_set or not isinstance(rec, dict):
+            continue
+        g, un = _get(student_gyogwa, nm, univ=univ)
+        if g is None and not achievement_of(rec):
+            continue                      # 이수/미이수 — 반영하지 않음
+        try:
+            un = float(un or 1)
+        except (TypeError, ValueError):
+            un = 1.0
+        if has_seokcha(rec) and isinstance(g, (int, float)):
+            bad = g >= 8.5
+        else:
+            bad = achievement_of(rec) in ("C", "E")
+        den += un
+        if bad:
+            num += un
+            hit.append(nm)
+    if den <= 0:
+        return 0.0, hit
+    return float(maxp) * num / den, hit
+
+
 def evaluate(track, student_gyogwa, univ=None, unit=None, grade_system=9):
     """
     반환 dict(applies, avg_grade, score, max_score, pct, subjects, detail)
@@ -709,8 +794,22 @@ def evaluate(track, student_gyogwa, univ=None, unit=None, grade_system=9):
             score, _ = reflected_avg(student_gyogwa, used, univ=univ,
                                      weights=g.get("weights"),
                                      ignore_units=bool(g.get("ignore_units")),
-                                     scale=scale, ach_scale=g.get("ach_scale"))
+                                     scale=scale, ach_scale=g.get("ach_scale"),
+                                     raw_scale=g.get("raw_scale"))
     mx = max((float(v) for v in scale.values()), default=None) if scale else None
+    #  **반영교과 밖의 과목으로 깎는다**(연세대 반영과목 B, 최대 5점).
+    #  백분율보다 먼저 깎아야 한다 — 뒤에 깎으면 백분율만 옛 값이다.
+    pen_note = ""
+    bp = g.get("b_penalty")
+    if bp and score is not None:
+        a_subs = expand_subjects(orig_gyogwa, g.get("subjects") or [])
+        pen, hit = b_penalty_of(orig_gyogwa, a_subs, bp.get("max") or 0,
+                                univ=univ)
+        if pen > 0:
+            score = max(0.0, score - pen)
+            pen_note = (" [반영교과 밖 과목 감점 −%.2f점: %s]"
+                        % (pen, ", ".join(hit[:4])
+                           + (" 외" if len(hit) > 4 else "")))
     pct = round(score / mx * 100, 2) if (score is not None and mx) else None
     #  **학생이 알아보는 숫자는 자기 체계의 평균이다.** 5등급 학생에게
     #  '평균 3.00등급' 이라고만 하면 자기 성적이 아닌 것처럼 보인다.
@@ -727,6 +826,7 @@ def evaluate(track, student_gyogwa, univ=None, unit=None, grade_system=9):
     if moved is not None:
         detail += (f" [이 대학 표는 {want_sys}등급제라 과목별로 옮겨 "
                    f"셈했습니다 — 2027학년도 요강 기준입니다]")
+    detail += pen_note
     return {"applies": True, "avg_grade": round(avg, 3), "score": score,
             "max_score": mx, "pct": pct, "subjects": used,
             "avg_own": round(own, 3) if own is not None else None,

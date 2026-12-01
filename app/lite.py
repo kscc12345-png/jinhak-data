@@ -1411,6 +1411,8 @@ class Lite(ctk.CTk):
             subj_sources = {}
             zsum = 0.0
             zcnt = 0
+            rsum = 0.0
+            rcnt = 0
             nm = (subj.get("name") or "").strip()
             if not nm:
                 #  이름을 아직 안 적었어도 **성적은 세어야 한다.** 예전에는
@@ -1476,6 +1478,11 @@ class Lite(ctk.CTk):
                     if _z is not None:
                         zsum += _z
                         zcnt += 1
+                    try:
+                        rsum += float(str(_r.get("raw") or "").strip())
+                        rcnt += 1
+                    except ValueError:
+                        pass
                 for w in (why1, why2):
                     if w:
                         grade_sources[w] = grade_sources.get(w, 0) + 1
@@ -1496,6 +1503,7 @@ class Lite(ctk.CTk):
             if valid_semesters > 0 and subject_weight_sum > 0:
                 weighted_avg = round(weighted_sum / subject_weight_sum, 2)
                 zpct = round(zsum / zcnt, 4) if zcnt else None
+                raw_avg = round(rsum / rcnt, 3) if rcnt else None
                 naesin[nm] = {"grade": weighted_avg, "units": total_units,
                               "yearly_grades": yearly_grades,
                               "raw_data": subj.get("raw") or {},
@@ -1507,6 +1515,10 @@ class Lite(ctk.CTk):
                               #  센다 — 하나도 없으면 None 이고, 그
                               #  대학은 '못 셈' 이라고 말해야 한다.
                               "zpct": zpct,
+                              #  학생이 **실제로 넣은** 원점수만의 평균.
+                              #  비면 None — 지어낸 원점수로 '상윗값' 을
+                              #  고르면 학생이 좋아 보인다.
+                              "raw_avg": raw_avg,
                               #  이 과목의 등급을 어떻게 구했나 — 가장
                               #  많이 쓴 방법 하나를 남긴다
                               "grade_source": (max(subj_sources,
