@@ -382,7 +382,8 @@ class Lite(ctk.CTk):
             self.univ_menu.configure(values=names)
             years = sorted({u.get("year") for u in self.univs.values() if u.get("year")},
                            reverse=True)
-            self.year_seg.configure(values=["전체"] + [f"{y}학년도" for y in years])
+            #  year_seg(성적 입력의 1·2·3학년)가 아니라 거르기의 학년도다
+            self.year_filter_seg.configure(values=["전체"] + [f"{y}학년도" for y in years])
         except Exception:
             pass
 
