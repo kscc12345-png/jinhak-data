@@ -1,12 +1,12 @@
 {
   "generated": "2026-12-01 14:21",
-  "version": "2.15.1",
-  "version_code": 2151,
+  "version": "2.15.2",
+  "version_code": 2152,
   "min_version_code": 100,
   "mobile_version": "1.10.1",
   "mobile_version_code": 8,
   "mobile_min_version_code": 1,
-  "app_version": "9ab89d884949",
+  "app_version": "259dd5a2c812",
   "app_modules": [
     "assemble.py",
     "cryptobox.py",
