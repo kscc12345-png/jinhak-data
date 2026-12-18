@@ -2130,7 +2130,9 @@ class Lite(ctk.CTk):
                     or "수능최저 미적용(또는 정보 없음)"
                 
                 # 원문 3줄 요약 & 수험생 체크포인트
-                guide = meta.get_admission_guide(x.get("univ",""), x.get("category",""), x.get("track_name",""), req)
+                guide = meta.get_admission_guide(x.get("univ",""), x.get("category",""), x.get("track_name",""), req,
+                                                 status=x["suneung"].get("status"),
+                                                 unit=x.get("unit", ""))
                 gbox = ctk.CTkFrame(card, fg_color=C["card2"], corner_radius=10)
                 gbox.pack(fill="x", padx=16, pady=(6, 4))
                 ctk.CTkLabel(gbox, text="📋 모집요강 핵심 요약 & 수험생 체크포인트",

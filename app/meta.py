@@ -41,8 +41,25 @@ def year_for_code(code, name_hint=""):
     return y
 
 
-def get_admission_guide(univ_name, category, track_name, rule_sentence, gyogwa_detail=""):
-    """각 대학/전형별 선발 방식 요약 및 수험생 필수 체크리스트 생성."""
+def _in_exception(unit, rule):
+    """'의학·약학계열 제외 없음' 같은 문장의 **제외되는 쪽**인가.
+
+    '의학계열' 처럼 묶음으로 실린 모집단위는 엔진이 '최저 없음' 으로 본다.
+    """
+    if not unit.endswith("계열") or not re.search("제외|에만|상기 외", rule):
+        return False
+    return any(re.search(k, unit) and re.search(k, rule)
+               for k in ("의예|의학|의·약", "약학", "간호"))
+
+
+def get_admission_guide(univ_name, category, track_name, rule_sentence, gyogwa_detail="",
+                        status=None, unit=""):
+    """각 대학/전형별 선발 방식 요약 및 수험생 필수 체크리스트 생성.
+
+    status — 엔진의 수능최저 판정(row["suneung"]["status"]). 'na' 는 최저가
+    없거나 못 찾은 것이다. 문장만 보고 가리면 '최저학력기준 없음' ·
+    '적용하지 않음' 이 '충족 필수' 로 나온다.
+    """
     cat = category or "교과"
     tr = track_name or f"{cat}전형"
     
@@ -67,10 +84,17 @@ def get_admission_guide(univ_name, category, track_name, rule_sentence, gyogwa_d
             method = "학생부 교과 성적 100% 정량 선발 (환산등급/환산점수 산출)"
 
     # 2. 수능최저 요약
-    if rule_sentence and "미적용" not in rule_sentence and "정보 없음" not in rule_sentence:
-        suneung_summary = f"⚠️ 수능최저 충족 필수: {rule_sentence}"
+    rule = rule_sentence or ""
+    needs = False
+    if not rule or "정보 없음" in rule or "미검출" in rule:
+        suneung_summary = "요강에서 확인되지 않음"
+    elif status == "na" and _in_exception(unit, rule):
+        suneung_summary = f"요강 원문 확인 — {rule}"
+    elif status == "na" or (status is None and "미적용" in rule):
+        suneung_summary = "없음"
     else:
-        suneung_summary = "✅ 수능최저 기준 없음 (내신 및 전형 요소에만 집중 가능)"
+        needs = True
+        suneung_summary = f"충족 필수 — {rule}"
 
     # 3. 챙겨야 할 핵심 준비사항 (수험생 체크포인트)
     checkpoints = []
@@ -80,7 +104,7 @@ def get_admission_guide(univ_name, category, track_name, rule_sentence, gyogwa_d
         checkpoints.append("제시문/학생부 기반 면접 대비 (지원동기, 활동경험, 전공지식)")
     if "논술" in cat:
         checkpoints.append("대학별 수시 논술 기출문제 풀이 및 시험 시간 배분 훈련")
-    if "수능" in suneung_summary and "⚠️" in suneung_summary:
+    if needs:
         checkpoints.append("수능 필수 응시 영역 및 탐구 반영 과목수/선택과목 필수조건 준수")
     if "종합" in cat:
         checkpoints.append("학생부 세부능력및특기사항(세특) 및 진로 역량 기재 내용 점검")
