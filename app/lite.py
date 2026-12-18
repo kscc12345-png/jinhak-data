@@ -1483,10 +1483,11 @@ class Lite(ctk.CTk):
                         rcnt += 1
                     except ValueError:
                         pass
-                for w in (why1, why2):
-                    if w:
-                        grade_sources[w] = grade_sources.get(w, 0) + 1
-                        subj_sources[w] = subj_sources.get(w, 0) + 1
+                #  w 는 학년 비중이다 — 여기서 덮어쓰면 아래 w[y] 에서 죽는다.
+                for _w in (why1, why2):
+                    if _w:
+                        grade_sources[_w] = grade_sources.get(_w, 0) + 1
+                        subj_sources[_w] = subj_sources.get(_w, 0) + 1
                 
                 sem_sum = 0; sem_count = 0; sem_u = 0
                 if score1 is not None: sem_sum += score1; sem_count += 1; sem_u += u1
