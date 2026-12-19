@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-18 12:28",
+  "generated": "2026-12-19 09:23",
   "version": "2.15.3",
   "version_code": 2153,
   "min_version_code": 100,
@@ -29,127 +29,127 @@
       "code": "ajou",
       "name": "아주대학교",
       "year": 2027,
-      "units": 223
+      "units": 185
     },
     {
       "code": "cau",
       "name": "중앙대학교",
       "year": 2027,
-      "units": 309
+      "units": 283
     },
     {
       "code": "chungbuk",
       "name": "충북대학교",
       "year": 2027,
-      "units": 519
+      "units": 518
     },
     {
       "code": "chungnam",
       "name": "충남대학교",
       "year": 2027,
-      "units": 388
+      "units": 372
     },
     {
       "code": "dankook",
       "name": "단국대학교",
       "year": 2027,
-      "units": 265
+      "units": 241
     },
     {
       "code": "dongguk",
       "name": "동국대학교(서울)",
       "year": 2027,
-      "units": 354
+      "units": 287
     },
     {
       "code": "dongguk_wise",
       "name": "동국대학교(WISE)",
       "year": 2027,
-      "units": 159
+      "units": 141
     },
     {
       "code": "ewha",
       "name": "이화여자대학교",
       "year": 2027,
-      "units": 309
+      "units": 201
     },
     {
       "code": "gachon",
       "name": "가천대학교",
       "year": 2027,
-      "units": 321
+      "units": 219
     },
     {
       "code": "hanbat",
       "name": "국립한밭대학교",
       "year": 2027,
-      "units": 229
+      "units": 225
     },
     {
       "code": "hanyang",
       "name": "한양대학교(서울)",
       "year": 2027,
-      "units": 295
+      "units": 268
     },
     {
       "code": "hufs",
       "name": "한국외국어대학교",
       "year": 2027,
-      "units": 389
+      "units": 381
     },
     {
       "code": "khu",
       "name": "경희대학교",
       "year": 2027,
-      "units": 404
+      "units": 340
     },
     {
       "code": "knsu",
       "name": "한국체육대학교",
       "year": 2027,
-      "units": 22
+      "units": 17
     },
     {
       "code": "kongju",
       "name": "국립공주대학교",
       "year": 2027,
-      "units": 380
+      "units": 350
     },
     {
       "code": "konkuk",
       "name": "건국대학교(서울)",
       "year": 2027,
-      "units": 343
+      "units": 231
     },
     {
       "code": "konkuk_glocal",
       "name": "건국대학교(글로컬)",
       "year": 2027,
-      "units": 106
+      "units": 105
     },
     {
       "code": "konyang",
       "name": "건양대학교",
       "year": 2027,
-      "units": 87
+      "units": 89
     },
     {
       "code": "korea",
       "name": "고려대학교(서울)",
       "year": 2027,
-      "units": 267
+      "units": 253
     },
     {
       "code": "korea_sejong",
       "name": "고려대학교(세종)",
       "year": 2027,
-      "units": 168
+      "units": 125
     },
     {
       "code": "mokwon",
       "name": "목원대학교",
       "year": 2027,
-      "units": 214
+      "units": 161
     },
     {
       "code": "paichai",
@@ -161,37 +161,37 @@
       "code": "sch",
       "name": "순천향대학교",
       "year": 2027,
-      "units": 268
+      "units": 266
     },
     {
       "code": "skku",
       "name": "성균관대학교",
       "year": 2027,
-      "units": 209
+      "units": 182
     },
     {
       "code": "snu",
       "name": "서울대학교",
       "year": 2027,
-      "units": 203
+      "units": 229
     },
     {
       "code": "uos",
       "name": "서울시립대학교",
       "year": 2027,
-      "units": 205
+      "units": 172
     },
     {
       "code": "woosong",
       "name": "우송대학교",
       "year": 2027,
-      "units": 220
+      "units": 225
     },
     {
       "code": "yonsei",
       "name": "연세대학교(서울)",
       "year": 2027,
-      "units": 320
+      "units": 290
     },
     {
       "code": "yonsei_mirae",
