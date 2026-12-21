@@ -2237,10 +2237,14 @@ class Lite(ctk.CTk):
                 _lbl = engine.BAND_SOURCE_LABEL.get(_bs)
                 if _lbl:
                     _warn = (_bs == "heuristic")
+                    _hold = _bs in getattr(engine, "BAND_SOURCE_HOLD", ())
                     ctk.CTkLabel(card,
-                                 text=("⚠ " if _warn else "✓ ") + _lbl,
+                                 text=("⚠ " if _warn else "" if _hold
+                                       else "✓ ") + _lbl,
                                  font=("Malgun Gothic", 12, "bold"),
-                                 text_color=(C["orange"] if _warn else C["green"])
+                                 text_color=(C["orange"] if _warn else
+                                             C["muted"] if _hold
+                                             else C["green"])
                                  ).pack(anchor="w", padx=16, pady=(2, 0))
                     ctk.CTkLabel(card,
                                  text=engine.BAND_SOURCE_DETAIL.get(_bs, ""),

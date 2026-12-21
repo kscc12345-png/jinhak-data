@@ -279,11 +279,33 @@ def _naesin_avg(student):
 BANDS = ["안정", "적정", "소신", "위험", "매우위험"]
 
 
+def _band_by_cut(diff):
+    """컷 − 내신(+면 학생이 우수) → (밴드, 점수)."""
+    if diff >= 0.5:
+        return "안정", 90
+    if diff >= 0.0:
+        return "적정", 72
+    if diff >= -0.3:
+        return "소신", 55
+    if diff >= -0.7:
+        return "위험", 35
+    return "매우위험", 15
+
+
+def _cut_ref(unit):
+    """컷이 없는 학과에 붙은 견줄 값(`cutref.py`). 없으면 None."""
+    r = (unit or {}).get("cut_ref") if features.IPGYEOL_ENABLED else None
+    return r if isinstance(r, dict) and \
+        isinstance(r.get("cut"), (int, float)) else None
+
+
 def admission_band(su, gy, student, unit):
     """
-    합격 가능성 밴드(휴리스틱). 입결 데이터가 unit에 있으면 그것으로 대체.
-    반환: (band, score, basis) — band는 위 BANDS 또는 특수라벨.
-    ⚠️ 입결 미포함 시: '최저 여유 + 내신 수준' 기반 참고치일 뿐 실제 합격확률 아님.
+    합격 가능성 밴드. 반환: (band, score, basis) — BANDS 또는 특수라벨.
+
+    이 학과의 작년 컷 → 없으면 비슷한 학과들의 컷(`cut_ref`) → 그것도 없으면
+    판정보류. **환산점수나 최저 여유로 밴드를 만들지 않는다** — 환산점수는
+    만점 가까이 몰려 있어 3등급 학생에게 의대를 '안정' 이라 했다.
     """
     st = su.get("status")
     if st == "fail":
@@ -291,72 +313,56 @@ def admission_band(su, gy, student, unit):
     if st == "unknown":
         return ("판정보류", None, "성적/조건 정보 부족")
 
-    # 입결 기반 정밀 판정(있을 때만, 기능 활성화 시)
     cut = (unit.get("ipgyeol_naesin") if unit else None) if features.IPGYEOL_ENABLED else None
     navg = _naesin_avg(student)
-    if cut is not None and navg is not None:
+    if navg is None:
+        return ("판정보류", None, "내신 입력 시 판정")
+    if cut is not None:
         diff = cut - navg  # +면 학생이 컷보다 우수
-        if diff >= 0.5:
-            return ("안정", 90, f"내신 {navg:.2f} vs 컷 {cut} (여유 {diff:+.2f})")
-        if diff >= 0.0:
-            return ("적정", 72, f"내신 {navg:.2f} vs 컷 {cut} (여유 {diff:+.2f})")
-        if diff >= -0.3:
-            return ("소신", 55, f"내신 {navg:.2f} vs 컷 {cut} ({diff:+.2f})")
-        if diff >= -0.7:
-            return ("위험", 35, f"내신 {navg:.2f} vs 컷 {cut} ({diff:+.2f})")
-        return ("매우위험", 15, f"내신 {navg:.2f} vs 컷 {cut} ({diff:+.2f})")
-
-    # 휴리스틱: 수능최저 여유 + 내신 수준
-    su_score = 60  # 최저 없음/통과 기본
-    m = su.get("margin")
-    if st == "pass" and isinstance(m, (int, float)):
-        su_score = 60 + max(0, min(m, 6)) * 6  # 여유 등급만큼 가산(최대 96)
-    elif st == "na":
-        su_score = 58  # 최저 필터 없음(변별력 낮음) — 중립
-
-    parts = [(su_score, 0.4)]
-    basis = [f"최저 {su.get('detail','')[:24]}"]
-    if gy.get("applies") and gy.get("pct") is not None:
-        parts.append((gy["pct"], 0.6))
-        basis.append(f"교과 {gy['pct']}%")
-    elif navg is not None:
-        # 내신 평균등급 → 점수(1.0=100, 5.0=20 선형)
-        ns = max(0, min(100, 100 - (navg - 1.0) * 20))
-        parts.append((ns, 0.6))
-        basis.append(f"내신평균 {navg:.2f}등급")
-
-    score = sum(v * w for v, w in parts) / sum(w for _, w in parts)
-    if score >= 82:
-        band = "안정"
-    elif score >= 66:
-        band = "적정"
-    elif score >= 50:
-        band = "소신"
-    elif score >= 36:
-        band = "위험"
-    else:
-        band = "매우위험"
-    return (band, round(score, 1), " · ".join(basis))
+        band, score = _band_by_cut(diff)
+        more = "여유 " if diff >= 0 else ""
+        return (band, score, f"내신 {navg:.2f} vs 컷 {cut} ({more}{diff:+.2f})")
+    ref = _cut_ref(unit)
+    if ref is None:
+        return ("판정보류", None, "견줄 작년 합격컷 없음")
+    diff = ref["cut"] - navg
+    band, score = _band_by_cut(diff)
+    if band == "안정":       # 이 학과의 컷이 아니다
+        band, score = "적정", 72
+    return (band, score, f"내신 {navg:.2f} vs {ref.get('from')} "
+                         f"{ref.get('n')}곳 추정 컷 {ref['cut']} ({diff:+.2f})")
 
 
 #  판정이 무엇에 근거했는지. 라벨은 모바일(app_constants.dart)과 같은 말을 쓴다.
 BAND_SOURCE_LABEL = {
     "jeongsi": "작년 정시 70%컷 기준",
     "ipgyeol": "작년 합격컷 기준",
-    "gyogwa": "대학 반영기준 계산",
-    "heuristic": "참고용 추정",
+    "heuristic": "비슷한 학과 컷으로 추정",
+    "nocut": "견줄 합격컷 없음",
+    "nograde": "내신 입력 전",
+    "skill": "논술·실기 점수로 선발",
     "blocked": "판정 불가",
 }
 BAND_SOURCE_DETAIL = {
     "jeongsi": "어디가에 공개된 작년 정시 70%컷 평균백분위와 비교했습니다.",
     "ipgyeol": "어디가에 공개된 작년 합격자 70%컷 내신과 비교했습니다. "
                "실제 합격 결과라 신뢰도가 높습니다.",
-    "gyogwa": "이 대학이 공시한 반영교과·반영비율·등급환산표로 계산했습니다.",
-    "heuristic": "이 학과는 작년 합격컷도, 대학의 반영교과 기준도 아직 "
-                 "확보되지 않았습니다. 수능최저 여유와 전 과목 단순평균으로 "
-                 "대략 추정한 값이라 실제와 다를 수 있습니다.",
+    "heuristic": "이 학과의 작년 합격컷이 없어, 같은 전형 유형 다른 학과들의 "
+                 "컷과 비교했습니다. 실제와 다를 수 있어 '안정' 으로는 "
+                 "표시하지 않습니다.",
+    "nocut": "이 학과와 견줄 작년 합격컷이 없어 판정하지 않고 수능최저만 "
+             "봤습니다.",
+    "nograde": "내신을 넣으면 작년 합격컷과 비교합니다.",
+    "skill": "논술·실기 점수가 합격을 가르는 전형입니다. 어디가는 이 전형의 "
+             "결과를 공개하지 않아, 내신으로는 판정하지 않고 수능최저만 봤습니다.",
     "blocked": "수능최저 미충족 또는 성적 정보 부족으로 판정할 수 없습니다.",
 }
+
+#  논술 · 실기는 논술 · 실기 점수가 합격을 가른다. 내신으로 판정하지 않는다.
+SKILL_CATEGORIES = ("논술", "실기")
+
+#  밴드를 매기지 않은 근거 — 화면에서 회색. 검증된 초록으로 보이면 안 된다.
+BAND_SOURCE_HOLD = ("skill", "nocut", "nograde")
 
 
 def band_source(su, gy, student, unit, is_jeongsi):
@@ -374,13 +380,13 @@ def band_source(su, gy, student, unit, is_jeongsi):
     st = (su or {}).get("status")
     if st in ("fail", "unknown"):
         return "blocked"
+    if _naesin_avg(student) is None:
+        return "nograde"
     cut = (unit.get("ipgyeol_naesin") if unit else None) \
         if features.IPGYEOL_ENABLED else None
-    if cut is not None and _naesin_avg(student) is not None:
+    if cut is not None:
         return "ipgyeol"
-    if (gy or {}).get("applies") and (gy or {}).get("pct") is not None:
-        return "gyogwa"
-    return "heuristic"
+    return "heuristic" if _cut_ref(unit) else "nocut"
 
 
 def _student_pct_avg(student):
@@ -751,6 +757,12 @@ def eval_unit(univ, track, unit, student):
         band, bscore, bbasis = jeongsi_band(unit, student, univ.get("js_spec"))
     else:
         band, bscore, bbasis = admission_band(su, gy, student, unit)
+    bsource = band_source(su, gy, student, unit, is_jeongsi)
+    if (not is_jeongsi and track.get("category") in SKILL_CATEGORIES
+            and bsource != "blocked"):
+        band, bscore = "판정보류", None
+        bbasis = f"{track['category']} 전형 — 내신으로 판정 안 함"
+        bsource = "skill"
     return {
         "univ": univ["name"], "univ_code": univ["code"],
         "year": univ.get("year"),
@@ -788,7 +800,7 @@ def eval_unit(univ, track, unit, student):
         "confidence": (rule or {}).get("confidence") if rule else None,
         "band": band, "band_score": bscore, "band_basis": bbasis,
         # 이 판정이 무엇에 근거했는가 — 추정인지 작년 컷 대조인지
-        "band_source": band_source(su, gy, student, unit, is_jeongsi),
+        "band_source": bsource,
         # 상세/원문 정보
         "college": unit.get("college"),
         "match": unit.get("match"),
