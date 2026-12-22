@@ -1,0 +1,90 @@
+{
+  "version": 2026121801,
+  "checked": "2026-12-18",
+  "cards": [
+    {
+      "id": "fusion-no-rank",
+      "status": "확정",
+      "slot": "naesin",
+      "for": {"curriculum": "2022 개정"},
+      "title": "사회·과학 융합선택은 석차등급이 없습니다",
+      "body": "해당 9과목은 다른 학생과 견준 등급 없이 성취도로만 평가합니다. 점수에 넣는 방법은 대학마다 다릅니다.",
+      "recheck": "2027-05-31",
+      "sources": [
+        {"name": "YTN", "date": "2023.12.27", "url": "https://www.ytn.co.kr/_ln/0103_202312272219586787"}
+      ]
+    },
+    {
+      "id": "nine-grade-convert",
+      "status": "예고",
+      "slot": "naesin",
+      "for": {"curriculum": "현행(2015)", "min_target_year": 2028},
+      "title": "9등급 내신은 대학마다 다르게 계산합니다",
+      "body": "경북대와 숭실대는 Z점수를 구해 5등급으로 바꾸고, 강원대(춘천)는 9등급 전용 배점표를 씁니다. 자세한 기준은 2028 모집요강에서 확인하세요.",
+      "recheck": "2027-05-31",
+      "sources": [
+        {"name": "교육을 비추다", "date": "2026.11.11", "url": "https://www.kyobit.com/news/articleView.html?idxno=8095"}
+      ]
+    },
+    {
+      "id": "suneung-math-common",
+      "status": "확정",
+      "slot": "suneung",
+      "for": {"min_target_year": 2028},
+      "title": "2028 수능 수학에는 선택과목이 없습니다",
+      "body": "모두 대수, 미적분Ⅰ, 확률과 통계에서 같은 문제를 풉니다. 미적분Ⅱ와 기하는 나오지 않습니다.",
+      "recheck": "2027-11-30",
+      "sources": [
+        {"name": "서울신문", "date": "2023.12.28", "url": "https://m.seoul.co.kr/news/2023/12/28/20231228008007"}
+      ]
+    },
+    {
+      "id": "jeongsi-school-record",
+      "status": "예고",
+      "slot": "result",
+      "for": {"curriculum": "2022 개정"},
+      "title": "정시에서 학생부를 보는 대학이 늘어납니다",
+      "body": "상위 15개 대학 중 2027학년도 7곳에서 2028학년도 13곳으로 늘어납니다. 서울대는 일반전형 2단계에서 교과역량평가 비중을 20%에서 40%로 올립니다.",
+      "recheck": "2027-05-31",
+      "sources": [
+        {"name": "베리타스알파", "date": "2026.11.13", "url": "https://www.veritas-a.com/news/articleView.html?idxno=636680"},
+        {"name": "생글생글", "date": "2025.08.18", "url": "https://sgsg.hankyung.com/article/2025081524961"}
+      ]
+    },
+    {
+      "id": "graduate-limits",
+      "status": "예고",
+      "slot": "result",
+      "for": {"curriculum": "현행(2015)", "min_target_year": 2028},
+      "title": "N수생이 낼 수 없는 수시 전형이 늘어납니다",
+      "body": "주요 10개 대학에서 그런 전형의 모집인원이 2027학년도 1,942명에서 2028학년도 4,894명으로 늘어납니다. 이 대학들 수시 인원의 24.2%이고, 수시 전체가 막히는 것은 아닙니다.",
+      "recheck": "2027-05-31",
+      "sources": [
+        {"name": "뉴시스", "date": "2026.06.14", "url": "https://www.newsis.com/view/NISX20260612_0003667413"}
+      ]
+    },
+    {
+      "id": "rumor-absolute-grade",
+      "status": "소문",
+      "for": {"min_target_year": 2028},
+      "title": "내신이 곧 절대평가로 바뀐다? 정해지지 않았습니다",
+      "body": "2030학년도부터 바꾼다는 계획안이 유출됐지만, 국가교육위원회는 원점에서 다시 검토한다고 밝혔습니다.",
+      "recheck": "2027-03-31",
+      "sources": [
+        {"name": "머니투데이", "date": "2026.09.07", "url": "https://www.mt.co.kr/policy/2026/09/07/2026090714474558059"}
+      ]
+    },
+    {
+      "id": "rumor-essay-suneung",
+      "status": "소문",
+      "for": {"min_target_year": 2028},
+      "title": "수능에 서술형이 나온다? 아직 논의 단계입니다",
+      "body": "국가교육위원회가 2027년 초까지 의견을 모읍니다. 이 내용을 다루는 국가교육발전계획 최종안은 2027년 3월 말에 나올 예정입니다.",
+      "recheck": "2027-03-31",
+      "sources": [
+        {"name": "뉴스1", "date": "2026.12.16", "url": "https://www.news1.kr/society/education/6387844"},
+        {"name": "한국경제", "date": "2026.08.05", "url": "https://www.hankyung.com/article/202608056782i"}
+      ]
+    }
+  ]
+}
