@@ -46,6 +46,84 @@ _FILL = {"f_safe": "#12a06e", "f_fit": "#4c86f0", "f_try": "#e3ac00",
 
 
 # ── 색 셈 ────────────────────────────────────────────────────────
+#  창 아이콘(64 · 32 · 16). 업데이트가 .py 만 나르므로 여기 담는다.
+#  `tools/make_icons.py` 의 embedded() 가 만든 것이다 — 손으로 고치지 않는다.
+APP_ICON = (
+    ("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABC2lDQ1BJQ0MgUHJvZmlsZQAAeJyVkLFOwlAUhr+L"
+     "JILBOMjAwNCBgUWCDsaBCYaGzRRJKE5tKV2gbW5rfAHZGFjZiItvIK/ghomJg5OPQEh0NtdqysLAmb785885/zkg"
+     "XgCydRj7sTT0ptYz+9rhJwKhOmA5UcjuEvD9nnjfzti/8gM3coA1UJE9sw+iCBS9hKuK7YQbiu/jMAZxrVjeGC0Q"
+     "A6DqbbG9xU4olX8KNMajO7XrLzcF1+92gBxQJsJAp6nuTyzBI1x9wcEs1ew5LCdQ+ki1ygJOHuB5lWrpT0JLWr9S"
+     "FsgMh7B5gmMTTl/h6Pb/ETuyqXlldAICPEa4aLTxcaihcUGdcy5/AKbWPz8bOFjoAAAAwFBMVEWNR8x1R9llRuL+"
+     "/f5aRuejR8NURuqrR761iuFwPNW3h96PVtTk2/Ssedqxl+fs5vfIteuUaNqBRtKwR73Uxu99R9WladXEqud0U+lV"
+     "RumRdOS4pOmDR9KtR72ad957R9ZVRumuR72ER9Ha0vR6R9aGR9CtSL2BPs2eheZ6R9deO9x6V9pVRup7SNaFR9Gu"
+     "R7yFaeViPOhVRuq+sPGFR9J8SNeuSL3gz/EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADV8rvsAAAAQHRSTlP+/v//"
+     "/v4A/v////////////8EA/8F////yv//zMX/jpmMmf/GPD3//z3//0e5ubn//zv/REJC/wAAAAAAAAAAPMEcpgAA"
+     "AuJJREFUeNqll+mWojAQhSsokYigoIj71trTe0/3bO//ZlNZVLKh4v3hUU7uR2pJeQJU6XszbVcUVEQs7dfPlBYF"
+     "94G0v2nuS36u9z+IOAE27bYXQHxaFzRXgKnXT2oAZM8J4PAHQXDNDggs8jwHe/9X2gkA7CgC3mriD2rtqAOGMG3k"
+     "V4CPHL6bBQBKB9jc5YcdTBv44awFePvnKj/K6xcAxlXrB68fjfEsStNoFhMBUSTwArT4GZkNei2lXrkiLM5WGWEA"
+     "XoBuj05uxRj0+WdKvICq/+XnQ8ujkQ+gvT9t+TVgToBW/oHT2XuaCXDmAmjlH1UCT7EMIvpWfxIEXzP8UjIbUPW/"
+     "nN5fZrINGFnhr/RrEkwChI9+mACteV+ejtmKzw0Uc0CgAP9qALj2Vfnn1f4DDOKBL5g4sqj3H1MBpFr/iqe/JoGo"
+     "bmLsQD982bFWevvLxzKZMfgASGBzudI8Pqx7zGw/HdcBiHhJ64mZ548lsrV7aRSBPwQ2k6scA4BBUpaDMkLFHgA5"
+     "RTBnzgHAWMb90dgJkNmWTZj55kcsAIkLoBbLQF+9A+gioG/VQF8sAF39GanO376ZQyPjiQOgzW9zB+bw6LoBZ4PM"
+     "QezzS4CVg0rPqyowD8BZBe3QzKsnyR7A46jbtfpAA6yqnWgDki7K7ES96eRZSBi4/HHE/UYOdYAaBz2HWxSRA7QI"
+     "whBcB98anKcMoGLNbwJUHVoR8/kT3W8CxPyUpXQlAGX4LcDxX8kKQm6gmoHQCTjm0Q2oNlHoARD5z5RZNcQCOvw2"
+     "AAiUvVHm6IIkGdt+CyBmFzCoVxjWAi7LD7jZrwPgVn8n7MA97++g4I738w2EsG8eP/o7S1g393Nt4fkuf+cRiveG"
+     "8Qt9DoE+N6qf0iOFgq6b+7d0CEVRLG4FHP3L4RBDwNvjolH8ws8vnjnNd0382yEdyqsv3oB/f9yagM+/lPvl3TlH"
+     "xGG3uH4Dy+0j2rmf/geApTTW0GJ4tAAAAABJRU5ErkJggg=="),
+    ("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAABC2lDQ1BJQ0MgUHJvZmlsZQAAeJyVkLFOwlAUhr+L"
+     "JILBOMjAwNCBgUWCDsaBCYaGzRRJKE5tKV2gbW5rfAHZGFjZiItvIK/ghomJg5OPQEh0NtdqysLAmb785885/zkg"
+     "XgCydRj7sTT0ptYz+9rhJwKhOmA5UcjuEvD9nnjfzti/8gM3coA1UJE9sw+iCBS9hKuK7YQbiu/jMAZxrVjeGC0Q"
+     "A6DqbbG9xU4olX8KNMajO7XrLzcF1+92gBxQJsJAp6nuTyzBI1x9wcEs1ew5LCdQ+ki1ygJOHuB5lWrpT0JLWr9S"
+     "FsgMh7B5gmMTTl/h6Pb/ETuyqXlldAICPEa4aLTxcaihcUGdcy5/AKbWPz8bOFjoAAAAwFBMVEWOR8x1R9lkRuJa"
+     "RuejR8P9/f5uPNaqR761i+FURuqPVtTVxvGxlujk2vWVZtru5/iuetujZtW4h963ouqCPs6Ja+TMuO2xR73Dp+m+"
+     "sPGtR76vSL2uSL2YfuiGSNCBRtOFR9GARtJ6W+RVRup5R9d+R9R7SNZ+R9RVRupVRuleOt17Wd9fOOlkPueiX9MA"
+     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB3dZCMAAAAQHRSTlP+/v/+"
+     "/v///P8A/////////////////wH//6t9Rv+8jEcC/0erjEYCjLz//////wAAAAAAAAAAAAAAAAAAAAAA/Z1XVgAA"
+     "AUZJREFUeNp9kemagjAMRVO1oSmrILjvu7O8/+NNLKWUUbm/+DiH5jYAER3vQ5NBHdHkdKErAdFt+J5zzrSHf1x0"
+     "AluC4+fvBQDs4P75AOawgX7O8bhAoctSC+Q02AqGPw5FLDlxoapCC18wHCPpJU1aoR6Pc/N1GKZShodIhtgINX8U"
+     "jMOEa2Aly++fNIWOgCXzgrsJgUrOB2sZTqxgB4RSVmivZ6qqjiC++JVuFqBncTxT2hMErrkAuv3gZKx8gefyFSP0"
+     "9pcoNXaC8AV4FUTdXM6w5cAjfu1jPTjhHXkcsraDbc77y9BxrfKsfhpZ4VkibX9QntsKo0YwR7j1Z7nKLG8FblE1"
+     "y8uiXFvuBMDE1eJLON4KvD/oZuQL8BqDgwB6+VM49fMFXPrOD4IV0LmPLwmutP14frCcToH2tNu8P2Cxoin9Ae9v"
+     "EYu/p1kBAAAAAElFTkSuQmCC"),
+    ("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAABC2lDQ1BJQ0MgUHJvZmlsZQAAeJyVkLFOwlAUhr+L"
+     "JILBOMjAwNCBgUWCDsaBCYaGzRRJKE5tKV2gbW5rfAHZGFjZiItvIK/ghomJg5OPQEh0NtdqysLAmb785885/zkg"
+     "XgCydRj7sTT0ptYz+9rhJwKhOmA5UcjuEvD9nnjfzti/8gM3coA1UJE9sw+iCBS9hKuK7YQbiu/jMAZxrVjeGC0Q"
+     "A6DqbbG9xU4olX8KNMajO7XrLzcF1+92gBxQJsJAp6nuTyzBI1x9wcEs1ew5LCdQ+ki1ygJOHuB5lWrpT0JLWr9S"
+     "FsgMh7B5gmMTTl/h6Pb/ETuyqXlldAICPEa4aLTxcaihcUGdcy5/AKbWPz8bOFjoAAAAwFBMVEWOR8x2R9hkRuJv"
+     "O9VaR+akR8Lk2vaqeNz8/P6rhuLt6fqrR77ItO6ma9bXy/SDR9KFVtl8R9bDp+mSat6vSL1VRuqehuiNdO+xR72R"
+     "beGlXs+8jN+sl+uAR9OAP8/e1PZ8XuO+svd/R9Sect5URuteOd0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABR6ZUlAAAAQHRSTlP+/f//"
+     "+/7///////T///9x/3H//2Vx//8A/////wH/////Af8B/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw7r8igAA"
+     "AJBJREFUeNpNzlcOwzAMA1DKSr2yR/dI5/2vWEkB2vDDMJ8gw3hvi6JwzpGlf0L7H9Bi6axRAKzTrqpSGhkGzt1z"
+     "zDE2PtwEdD3nI7HfPwY2+FziKPsv72sYcOOlgxCCAfEsoNcFiHiInUGqF6AuNvpaOMuxUeBU6ag+STcA2Y90boBf"
+     "pJfo170sJ1zb9Xw6fAEUlgVJ+ypn9gAAAABJRU5ErkJggg=="))
+
+
+def use_app_icon(root, app_id):
+    """창 제목줄 · 작업 표시줄에 우리 아이콘을 건다. 나중에 뜨는 창도 따라온다."""
+    try:
+        #  이게 없으면 작업 표시줄이 파이썬 아이콘으로 묶는다
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except (ImportError, AttributeError, OSError):
+        pass
+    root._app_icon = [tk.PhotoImage(data=b, master=root) for b in APP_ICON]
+    root.iconphoto(True, *root._app_icon)
+
+    #  customtkinter 는 창을 띄우고 0.2초 뒤에 제 아이콘을 덮어쓴다. 그것만 막는다
+    def keep(real):
+        def iconbitmap(self, bitmap=None, default=None):
+            if "CustomTkinter_icon" in str(bitmap):
+                return None
+            return real(self, bitmap, default)
+        return iconbitmap
+    for cls in (ctk.CTk, ctk.CTkToplevel):
+        if not getattr(cls, "_own_icon", False):
+            cls.iconbitmap = keep(cls.iconbitmap)
+            cls.wm_iconbitmap = keep(cls.wm_iconbitmap)
+            cls._own_icon = True
+
+
 def _rgb(h):
     return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
 

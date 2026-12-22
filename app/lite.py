@@ -399,6 +399,7 @@ class Lite(ctk.CTk):
         #  글자 하나 그릴 때마다 5ms 씩 기다려 창이 뚝뚝 끊긴다.
         sys.setswitchinterval(0.0005)
         self.title("진학 분석기 (라이트)")
+        uikit.use_app_icon(self, "Jinhak.Analyzer.Lite")
         self.geometry("1300x880")
         self.configure(fg_color=C["bg"])
         self.univs = {}
