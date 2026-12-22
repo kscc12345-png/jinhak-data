@@ -13,13 +13,16 @@
     "engine.py",
     "features.py",
     "gradesheet.py",
+    "guidecards.py",
     "gyogwa.py",
     "lite.py",
     "meta.py",
     "model.py",
     "srcref.py",
     "suneung.py",
-    "version.json"
+    "uikit.py",
+    "version.json",
+    "viz.py"
   ],
   "admin_version": "1.19.0",
   "admin_version_code": 290,
