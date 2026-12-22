@@ -6,7 +6,7 @@ lite.py — 진학 분석기 (라이트 뷰어)
 PDF 처리·OCR 없음. 원문은 미리 만들어진 이미지로 본다.
 없는 대학은 이메일로 관리자에게 요청.
 """
-import os, sys, re, json, copy, webbrowser, threading, urllib.request, ssl
+import os, sys, re, gzip, json, copy, time, webbrowser, threading, urllib.request, ssl
 import tkinter as tk
 from tkinter import ttk
 import customtkinter as ctk
@@ -70,6 +70,38 @@ MATCH_CAUTION = {"단과일치", "단과일치(타전형)", "이름일치(타전
 GUIDE = os.path.join(PUBLISHED, "guide_cards.json")
 GUIDE_OFF = os.path.join(BASE, "data", "guide_dismissed.json")
 GUIDE_ROLE = {"확정": "green", "예고": "yellow", "소문": "blue"}
+
+
+#  학생용 휴대폰 앱. 주소 뒤의 referrer 로 플레이 콘솔에서 이 QR 로 들어온
+#  설치를 따로 센다. **주소를 바꾸면 QR 도 다시 만든다**(tools/test_appqr.py 가 본다).
+APP_URL = ("https://play.google.com/store/apps/details?id=com.jinhak.myapp"
+           "&referrer=utm_source%3Dteacher_pc%26utm_medium%3Dqr")
+APP_QR = (                                        # 한 줄이 16진수 하나, 1 이 검은 칸
+    "1fcc82a9f97f 1043b2362241 1755b523fa5d 17567de8635d "
+    "175ed3fb6f5d 1051851d9041 1fd55555557f 1e9d1faa00 "
+    "17c3f7f6aa7c f1c18e317 859eca4bfe6 14073f05df9c "
+    "86b35e4e029 32d23aae3bf 1f6135341f62 8b56e9b99bf "
+    "1cf80f38ae8b 437b883dbb5 3edef7636c4 8002e1396bc "
+    "1f04ff6e5f0 1f1a8910c31f 1953bb512f56 d1b4313551e "
+    "df7fbfca9f8 172b774ac045 dab1c52d96 509075696de "
+    "9d52bb8e958 52844e97346 17dc5363522 1a2da419966d "
+    "1e084388190 a3ebbd0e0a7 154795c158a f0410ff57c4 "
+    "136b11f4a1f0 1a511de31d 1fcbff512f56 10564f1fbb1f "
+    "175051fca3fb 175c3569e237 1753a794a74a 104a850dfb84 "
+    "1fddeeb6c7c2").split()
+
+
+def app_qr(cell=8):
+    """QR 그림. 둘레의 흰 띠 4칸까지 규격이다 — 어두운 화면에서도 흰 바탕을 둔다."""
+    from PIL import Image
+    n = len(APP_QR)
+    im = Image.new("1", (n + 8, n + 8), 1)
+    for y, row in enumerate(APP_QR):
+        bits = int(row, 16)
+        for x in range(n):
+            if bits >> (n - 1 - x) & 1:
+                im.putpixel((x + 4, y + 4), 0)
+    return im.resize((im.width * cell, im.height * cell), Image.NEAREST).convert("RGB")
 
 
 class GuideCard(ctk.CTkFrame):
@@ -233,15 +265,100 @@ def local_app_version():
     return local_version_info().get("version", "1.2.0")
 
 
-def http_get(url, timeout=20):
-    """URL 다운로드. 회사/학교 프록시(자체서명 인증서)에서도 되도록 검증 실패 시 우회."""
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+_SSL = {}
+
+
+def _ssl_context(verify):
+    """인증서 묶음을 읽는 데 수십 ms 가 든다 — 파일마다 새로 만들지 않는다."""
+    if verify not in _SSL:
+        _SSL[verify] = (ssl.create_default_context() if verify
+                        else ssl._create_unverified_context())
+    return _SSL[verify]
+
+
+def http_fetch(url, timeout=20, etag="", step=None):
+    """받은 것과 그 판 이름(ETag). 가진 것과 같은 판이면 (None, etag).
+
+    **압축해서 받는다.** 자료가 11MB 인데 압축하면 0.7MB 다.
+    step(받은 바이트, 전체) 로 얼마나 받았는지 알린다.
+    회사/학교 프록시(자체서명 인증서)에서도 되도록 검증 실패 시 우회한다.
+    """
+    head = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip"}
+    if etag:
+        head["If-None-Match"] = etag
+    req = urllib.request.Request(url, headers=head)
+
+    def go(verify):
+        try:
+            r = urllib.request.urlopen(req, context=_ssl_context(verify), timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return None, etag
+            raise
+        with r:
+            total, parts, n = int(r.headers.get("Content-Length") or 0), [], 0
+            while True:
+                b = r.read(65536)
+                if not b:
+                    break
+                parts.append(b)
+                n += len(b)
+                if step:
+                    step(n, total)
+            if n < total:
+                raise OSError("받다가 끊겼습니다")
+            data = b"".join(parts)
+            if r.headers.get("Content-Encoding") == "gzip":
+                data = gzip.decompress(data)
+            return data, r.headers.get("ETag") or ""
     try:
-        return urllib.request.urlopen(req, context=ssl.create_default_context(),
-                                      timeout=timeout).read()
-    except Exception:
-        return urllib.request.urlopen(req, context=ssl._create_unverified_context(),
-                                      timeout=timeout).read()
+        return go(True)
+    except urllib.error.HTTPError:
+        raise                                     # 없는 파일은 다시 물어도 없다
+    except Exception as e:
+        return go(not isinstance(getattr(e, "reason", e), ssl.SSLError))
+
+
+def http_get(url, timeout=20):
+    return http_fetch(url, timeout)[0]
+
+
+def write_file(path, data):
+    """다 쓴 다음에 바꿔 끼운다 — 쓰다 멈춰도 앞의 파일이 남는다."""
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+
+
+TAGS = os.path.join(PUBLISHED, ".etags.json")     # 받아 둔 파일이 어느 판인지
+
+
+def load_tags():
+    try:
+        with open(TAGS, encoding="utf-8") as f:
+            t = json.load(f)
+        return t if isinstance(t, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def parse_univs(text):
+    """json.loads 와 같은 답을 대학 하나씩 푼다.
+
+    json 은 푸는 동안 다른 일을 다 세운다. 11MB 를 한 번에 풀면 뒤에서
+    풀어도 창이 언다.
+    """
+    dec, gap = json.JSONDecoder(), re.compile(r"[\s,:]*")
+    i, out = gap.match(text).end(), {}
+    if text[i:i + 1] != "{":
+        return json.loads(text)
+    i += 1
+    while True:
+        i = gap.match(text, i).end()
+        if text[i:i + 1] == "}":
+            return out
+        k, i = dec.raw_decode(text, i)
+        out[k], i = dec.raw_decode(text, gap.match(text, i).end())
 
 
 def read_univs(code=None):
@@ -249,7 +366,8 @@ def read_univs(code=None):
     for p in [PLAIN, os.path.join(BASE, "universities.json")]:
         if os.path.exists(p):
             try:
-                return json.load(open(p, encoding="utf-8")), False
+                with open(p, encoding="utf-8") as f:
+                    return parse_univs(f.read()), False
             except Exception:
                 return {}, False
     if os.path.exists(ENC):
@@ -260,7 +378,7 @@ def read_univs(code=None):
         if data is None:
             return None, True           # 코드 틀림
         try:
-            return json.loads(data.decode("utf-8")), False
+            return parse_univs(data.decode("utf-8")), False
         except Exception:
             return None, True
     return {}, False
@@ -277,6 +395,9 @@ def load_config():
 class Lite(ctk.CTk):
     def __init__(self):
         super().__init__()
+        #  뒤에서 계산하는 동안 창은 차례를 기다린다. 기본값(5ms)이면 화면에
+        #  글자 하나 그릴 때마다 5ms 씩 기다려 창이 뚝뚝 끊긴다.
+        sys.setswitchinterval(0.0005)
         self.title("진학 분석기 (라이트)")
         self.geometry("1300x880")
         self.configure(fg_color=C["bg"])
@@ -308,6 +429,8 @@ class Lite(ctk.CTk):
         self._calc_key = self._calc_univs = self._calc_rows = None
         self._job = 0                 # 계산 번호 — 새 계산이 오면 앞의 것은 버린다
         self._fill = 0                # 표 채우기 번호
+        self._notes = {}              # 위쪽에 적는 말 — 계산 · 내려받기
+        self._fetching = self._loud = False
         self.guide = guidecards.load(GUIDE)
         self.guide_off = guidecards.load_dismissed(GUIDE_OFF)
         self.guide_slots = {}         # 자리 이름 → [틀, 지금 카드, 보이기, 숨기기, 폭]
@@ -404,39 +527,42 @@ class Lite(ctk.CTk):
                                        self._do_app_update(mods))).pack(padx=8)
 
     def _do_app_update(self, mods):
-        self._progress("프로그램 업데이트 중…")
+        self._progress("프로그램 업데이트 중")
         url = self.cfg.get("update_url", "").rstrip("/")
 
         def work():
+            from concurrent.futures import ThreadPoolExecutor
             try:
+                got = {}
+
+                def one(m):
+                    got[m] = http_get(f"{url}/app/{m}")
+                    self.after(0, lambda n=len(got): self._progress(
+                        f"프로그램 업데이트 중  {n} / {len(mods)}"))
+                with ThreadPoolExecutor(5) as ex:
+                    list(ex.map(one, mods))
+                #  다 받고, 읽히는지 본 다음에 덮는다. 받는 대로 덮으면 중간에
+                #  끊겼을 때 새것과 옛것이 섞여 다시는 안 켜진다.
+                new = []
                 for m in mods:
-                    data = http_get(f"{url}/app/{m}")
-                    with open(os.path.join(APP, m), "wb") as f:
-                        f.write(data)
+                    if m.endswith(".py"):
+                        compile(got[m], m, "exec")
+                    p = os.path.join(APP, m)
+                    if not os.path.exists(p) or open(p, "rb").read() != got[m]:
+                        new.append(m)
+                #  버전은 맨 끝에 — 앞에서 멈추면 다음에 다시 받는다
+                for m in sorted(new, key=lambda m: m == "version.json"):
+                    write_file(os.path.join(APP, m), got[m])
                 self.after(0, self._restart_app)
             except Exception as e:
-                self.after(0, lambda: (self._progress_done(),
+                self.after(0, lambda e=e: (self._progress_done(),
                     self._toast(f"업데이트 실패: {e}\n(기존 버전으로 계속 사용)")))
         threading.Thread(target=work, daemon=True).start()
 
     def _restart_app(self):
-        """새 코드로 다시 시작."""
-        self._progress_done()
-        win = ctk.CTkToplevel(self)
-        win.title("업데이트 완료")
-        win.geometry("380x160")
-        win.configure(fg_color=C["card"])
-        win.resizable(False, False)
-        win.protocol("WM_DELETE_WINDOW", lambda: None)
-        win.grab_set()
-        win.lift()
-        win.attributes("-topmost", True)
-        Label(win, text="업데이트 완료!\n다시 시작합니다.",
-                     font=("Malgun Gothic", 16, "bold"), text_color=C["text"],
-                     justify="center").pack(pady=(30, 10))
-        ctk.CTkButton(win, text="확인", width=120, fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"],
-                      font=("Malgun Gothic", 13, "bold"),
-                      command=lambda: self._do_restart()).pack(pady=10)
+        """새 코드로 다시 시작. 새 창이 뜰 때까지 이 창을 남겨 둔다."""
+        self._progress("업데이트를 마쳤습니다. 다시 시작합니다.")
+        self.after(600, self._do_restart)
 
     def _do_restart(self):
         import subprocess
@@ -444,7 +570,7 @@ class Lite(ctk.CTk):
             subprocess.Popen([sys.executable, os.path.join(APP, "lite.py")], close_fds=True)
         except Exception:
             pass
-        os._exit(0)
+        self.after(2500, lambda: os._exit(0))
 
     def _progress(self, msg):
         try:
@@ -458,8 +584,8 @@ class Lite(ctk.CTk):
                     text_color=C["text"], wraplength=360, justify="left")
                 self._proglabel.pack(expand=True, padx=18, pady=18)
                 self._progwin = w
+                w.lift()
             self._proglabel.configure(text=msg)
-            self._progwin.lift(); self._progwin.update_idletasks()
         except Exception:
             pass
 
@@ -644,6 +770,7 @@ class Lite(ctk.CTk):
         self.busy_note.pack(side="left", padx=(14, 0))
         hbtn("화면 색", 76, self._open_colors, "right", (6, 0))
         hbtn("대학 요청", 84, self._request, "right", (6, 0))
+        hbtn("학생 앱", 72, self._open_app_qr, "right", (6, 0))
         #  안내 글이 아직 없으면(처음 켠 날·받기 전) 빈 창을 여는 단추는 숨긴다
         self.guide_btn = hbtn("2028 입시 안내", 112, self._open_guide, "right", (6, 0))
         self.data_btn = hbtn("데이터 받기", 92, self._update, "right", (6, 0))
@@ -1414,6 +1541,48 @@ class Lite(ctk.CTk):
                       ).pack(fill="x", padx=22, pady=(14, 0))
         return win
 
+    def _open_app_qr(self):
+        """학생이 제 휴대폰으로 찍어 앱을 받는 창."""
+        win = self._top(); win.title("학생 앱")
+        win.geometry("400x520"); win.configure(fg_color=C["card"])
+        win.resizable(False, False)
+        Label(win, text="학생용 휴대폰 앱", font=(FONT, 18, "bold"),
+              text_color=C["text"]).pack(pady=(24, 4))
+        Label(win, text="휴대폰 카메라로 비추면 설치 화면이 열립니다", font=(FONT, 12),
+              text_color=C["muted"]).pack()
+        s = ctk.ScalingTracker.get_widget_scaling(self)
+        im = app_qr(max(4, round(300 * s / (len(APP_QR) + 8))))
+        from PIL import ImageTk
+        pic = ImageTk.PhotoImage(im, master=win)
+        lb = tk.Label(win, image=pic, bg="#ffffff", bd=0)
+        lb.image = pic
+        lb.pack(pady=(16, 12))
+        Label(win, text="안드로이드 전용 · 아이폰은 아직 지원하지 않습니다", font=(FONT, 12),
+              text_color=C["muted"]).pack()
+        row = Plain(win); row.pack(pady=(14, 0))
+
+        def copy_link():
+            self.clipboard_clear(); self.clipboard_append(APP_URL)
+            a.configure(text="복사했습니다")
+            win.after(1500, lambda: a.winfo_exists() and a.configure(text="링크 복사"))
+
+        def save():
+            from tkinter import filedialog
+            p = filedialog.asksaveasfilename(parent=win, title="QR 그림 저장",
+                                             defaultextension=".png", initialfile="진학분석기_앱_QR.png",
+                                             filetypes=[("그림", "*.png")])
+            if p:
+                try:
+                    app_qr(20).save(p)
+                except OSError as e:
+                    self._toast(f"저장하지 못했습니다: {e}")
+        kw = dict(height=34, corner_radius=12, font=(FONT, 12), fg_color=C["card2"],
+                  hover_color=C["line"], text_color=C["text"])
+        a = ctk.CTkButton(row, text="링크 복사", width=120, command=copy_link, **kw)
+        a.pack(side="left", padx=4)
+        ctk.CTkButton(row, text="그림으로 저장", width=120, command=save, **kw).pack(side="left", padx=4)
+        return win
+
     def _queue_recompute(self, ms=150):
         """키 입력 시 연속 재계산 렉 방지 디바운싱."""
         if hasattr(self, "_recompute_timer") and self._recompute_timer:
@@ -1464,7 +1633,7 @@ class Lite(ctk.CTk):
             cv = viz.Chart(card, C, draw, height=height)
             cv.pack(fill="x", padx=18, pady=(0, 14))
             return cv
-        self.cut_chart = box(0, "작년 내신컷과 내 위치", self._paint_cuts, 112)
+        self.cut_chart = box(0, "작년 내신컷과 학생 위치", self._paint_cuts, 112)
         self.band_chart = box(1, "합격 가능성", self._paint_bands, 112)
         #  지원 학년도보다 자료 학년도가 이르면 먼저 알린다 — 2028 지원자가
         #  2027 요강 판정을 2028 기준으로 믿지 않도록
@@ -1598,11 +1767,11 @@ class Lite(ctk.CTk):
         top = Plain(card); top.grid(row=0, column=0, columnspan=2, sticky="ew",
                                     padx=6, pady=(4, 0))
         self._build_filters(top)
-        cols = ("대학", "학과", "유형", "컷", "나와 차이", "판정", "지원", "정원", "출처")
+        cols = ("대학", "학과", "유형", "컷", "컷과 차이", "판정", "지원", "정원", "출처")
         self.tree = ttk.Treeview(card, columns=cols, show="tree headings",
                                  style="J.Treeview")
         #  첫 칸 — 나와 컷을 한 자에 놓은 눈금(viz.ScaleCache)
-        self.tree.heading("#0", text="내 위치")
+        self.tree.heading("#0", text="학생 위치")
         for cn in cols:
             left = cn in ("대학", "학과")
             self.tree.heading(cn, text=cn, anchor="w" if left else "center")
@@ -1620,7 +1789,7 @@ class Lite(ctk.CTk):
         self._style_table()
 
     #  칸 폭(가장 좁을 때). '대학' '학과' 는 남는 자리를 나눠 갖는다.
-    COLS = {"대학": 80, "학과": 104, "유형": 42, "컷": 68, "나와 차이": 74,
+    COLS = {"대학": 80, "학과": 104, "유형": 42, "컷": 68, "컷과 차이": 74,
             "판정": 60, "지원": 76, "정원": 40, "출처": 44}
 
     def _on_tree_size(self, e):
@@ -1995,8 +2164,12 @@ class Lite(ctk.CTk):
                          args=(self._job, copy.deepcopy(st), self.univs, box)).start()
         self._wait_calc(self._job, box)
 
-    def _busy(self, text):
-        self.busy_note.configure(text=text)
+    def _busy(self, text, who="계산"):
+        """위쪽에 지금 하는 일을 적는다. 내려받기와 계산이 서로 지우지 않게 나누되,
+        좁은 창에서 단추를 밀어내지 않도록 하나만 보인다."""
+        self._notes[who] = text
+        self.busy_note.configure(text=next(
+            (self._notes[k] for k in ("받기", "계산", "알림") if self._notes.get(k)), ""))
 
     def _calc(self, job, st, univs, box):
         """뒤에서 도는 계산. 화면은 건드리지 않는다. 새 일이 오면 그만둔다."""
@@ -2068,12 +2241,15 @@ class Lite(ctk.CTk):
         self.tree.delete(*self.tree.get_children())
         self.tree.yview_moveto(0)
         self._fill += 1
-        self._fill_more(self._fill, 0, 120)
+        self._fill_more(self._fill, 0, 40)
 
     def _fill_more(self, turn, start, n):
         if turn != self._fill:
             return                                # 그새 목록이 바뀌었다
-        for i, r in enumerate(self.results[start:start + n], start):
+        end = time.perf_counter() + .012            # 한 번에 창을 붙잡는 시간
+        i = start
+        while i < len(self.results) and (i < start + n or time.perf_counter() < end):
+            r = self.results[i]
             pg = r.get("unit_page") or r.get("rule_page") or r.get("ipgyeol_page")
             src = f"p.{pg}" if pg else "원문" if r.get("sources") else "–"
             c = r["_cmp"]
@@ -2083,8 +2259,9 @@ class Lite(ctk.CTk):
                         "–" if c is None else ("추정 " if c.estimated else "") + c.fmt(c.cut),
                         viz.gap_text(c) or "–", r["band"], r["_verdict"],
                         r.get("count") or "–", src))
-        if start + n < len(self.results):
-            self.after(8, lambda: self._fill_more(turn, start + n, 600))
+            i += 1
+        if i < len(self.results):
+            self.after(6, lambda: self._fill_more(turn, i, 0))
 
     def _update_stats(self):
         gap = engine.data_year_gap_notice(
@@ -2230,7 +2407,7 @@ class Lite(ctk.CTk):
 
         # 계열 불일치 — 지원 자체가 안 되는 경우
         if x.get("gyeyeol_match") is False:
-            rows.append(("계열", "내 계열과 모집 계열이 다릅니다"))
+            rows.append(("계열", "학생 계열과 모집 계열이 다릅니다"))
 
         # ⚠️ 자동 추출본의 method / gyogwa 는 요강에서 읽은 값이 아니라 **기본값**이다.
         # {"교과":100} 과 반영교과 국어·수학·영어·사회·과학 은 교과 계산이 죽지
@@ -2513,7 +2690,7 @@ class Lite(ctk.CTk):
             lb = gw.get("label")
             rows.append(("학년비중", f"{txt}  ({lb} · 대학 공시)" if lb else f"{txt}  (대학 공시)"))
         else:
-            rows.append(("학년비중", "미공시 — 내 비중으로 계산"))
+            rows.append(("학년비중", "미공시 — 입력한 비중으로 계산"))
 
         cnt = x.get("count")
         eod_recruit = None
@@ -2628,8 +2805,8 @@ class Lite(ctk.CTk):
         pct = c.pct
         _, own, sys_ = engine.naesin_avg_on_cut(self._st)
         #  5등급제 학생에게는 옮긴 값이 보인다 — 넣은 값을 함께 적는다
-        mine = ("내 백분위" if pct else "내 내신" if sys_ == 9 or own is None
-                else f"내 내신 {own:.2f} 환산")
+        mine = ("학생 백분위" if pct else "학생 내신" if sys_ == 9 or own is None
+                else f"학생 내신 {own:.2f} 환산")
         cv.text(mid - 76 * s, 38 * s, mine, 12, fill=wt, anchor="e")
         cv.text(mid - 76 * s, 74 * s, "–" if c.my is None else c.fmt(c.my), 31, True, wt, "e")
         if c.gap is not None:
@@ -2662,7 +2839,7 @@ class Lite(ctk.CTk):
                 im, d = cv.art(round(cv._want_h * s))
                 viz.draw_scale(d, C, c, (0, 13 * s, cv.W), 8 * s, cv.bg, 7 * s)
                 cv.put(im)
-                cv.text(0, 36 * s, "나 " + ("–" if c.my is None else c.fmt(c.my)), 12, True, C["blue"])
+                cv.text(0, 36 * s, "학생 " + ("–" if c.my is None else c.fmt(c.my)), 12, True, C["blue"])
                 cv.text(cv.W, 36 * s, ("추정 컷 " if c.estimated else "컷 ") + c.fmt(c.cut),
                         12, True, anchor="e")
             viz.Chart(card, C, draw, height=46).pack(fill="x", padx=14, pady=(0, 10))
@@ -2705,7 +2882,9 @@ class Lite(ctk.CTk):
                  "orange" if bs == "heuristic" else
                  "muted" if bs in engine.BAND_SOURCE_HOLD else "green", bold=True)
             note(box, engine.BAND_SOURCE_DETAIL.get(bs, ""), size=11)
-        note(box, f"{x.get('band_basis', '-')}  ·  매칭 {x.get('match', '-')}", size=11)
+        #  engine 의 근거 글은 휴대폰 앱과 글자까지 같다 — 교사용 말투는 여기서만 바꾼다
+        basis = re.sub(r"(?<!\S)내 (?=-?\d)", "학생 ", x.get("band_basis") or "-")
+        note(box, f"{basis}  ·  매칭 {x.get('match', '-')}", size=11)
         if features.IPGYEOL_ENABLED and x.get("ipgyeol_naesin"):
             t = f"합격 내신컷 {x['ipgyeol_naesin']}등급 ({x.get('ipgyeol_type', '')})"
             if x.get("ipgyeol_low") is not None:
@@ -2790,7 +2969,7 @@ class Lite(ctk.CTk):
         grade("한국사", su.get("한국사"), js.get("hist70"))
         yr = x.get("eodiga_year") or js.get("year") or ""
         box = card(f"어디가 {yr} 정시 결과")
-        for text, role in (("70%컷", "cut"), ("나", "accent")):
+        for text, role in (("70%컷", "cut"), ("학생", "accent")):
             Label(box.head, text=text, font=(FONT, 11), text_color=C["muted"]
                   ).pack(side="right", padx=(4, 0))
             Plain(box.head, fg_color=C[role], width=14, height=6).pack(side="right", padx=(12, 0))
@@ -2973,47 +3152,94 @@ class Lite(ctk.CTk):
         url = self.cfg.get("update_url", "").rstrip("/")
         if not url:
             return
+        self._loud = self._loud or not silent
+        if self._loud:
+            self._busy("자료 확인 중", "받기")
+        if self._fetching:
+            return                                # 받는 중에 또 눌러도 한 번만 받는다
+        self._fetching = True
         os.makedirs(PUBLISHED, exist_ok=True)
+        ui = lambda fn, *a: self.after(0, lambda: fn(*a))
 
         def work():
             try:
-                def get(name):
-                    return http_get(f"{url}/{name}")
-                # 원격 manifest의 생성일이 로컬과 다를 때만 갱신(불필요 다운로드 방지)
-                remote = get("manifest.json")
-                import json as _json
-                rgen = _json.loads(remote.decode("utf-8")).get("generated")
                 lp = os.path.join(PUBLISHED, "manifest.json")
-                lgen = None
-                if os.path.exists(lp):
-                    lgen = _json.load(open(lp, encoding="utf-8")).get("generated")
-                if silent and rgen == lgen:
-                    return  # 이미 최신 → 조용히 종료
-                for name in ("config.json", "manifest.json"):
-                    with open(os.path.join(PUBLISHED, name), "wb") as f:
-                        f.write(get(name))
-                # 데이터: 암호문/평문 + 배너 중 있는 것을 받음
+                remote = http_get(f"{url}/manifest.json")
+                rgen = json.loads(remote.decode("utf-8")).get("generated")
+                try:
+                    with open(lp, encoding="utf-8") as f:
+                        lgen = json.load(f).get("generated")
+                except (OSError, ValueError):
+                    lgen = None
+                if not self._loud and rgen == lgen:
+                    return                        # 이미 최신
+                tags, univs, new = load_tags(), None, False
+                shown = [-1]
+
+                def step(n, total):
+                    pct = n * 100 // total if total else 0
+                    if pct >= shown[0] + 5:
+                        shown[0] = pct
+                        ui(self._busy, f"새 자료 받는 중 {pct}%", "받기")
+                #  암호문/평문 + 배너 중 있는 것. **바뀐 것만 받는다** — 프로그램만
+                #  새로 내도 발행 시각이 바뀌어서 자료를 통째로 다시 받고 있었다.
                 for name in ("universities.enc", "universities.json", "banner.png"):
+                    p = os.path.join(PUBLISHED, name)
+                    old = tags.get(name) or ["", -1]
+                    same = os.path.exists(p) and os.path.getsize(p) == old[1]
                     try:
-                        data = get(name)
-                        with open(os.path.join(PUBLISHED, name), "wb") as f:
-                            f.write(data)
-                    except Exception:
-                        pass
-                self.cfg = load_config()
-                self.after(0, self._load_banner)
-                u, need = read_univs(saved_code())
-                if need:
-                    self.after(0, self._ask_code)
-                    return
-                self.univs = u or {}
-                self.after(0, self._refresh_filters)
-                self.after(0, self.recompute)
-                self.after(0, lambda: self._toast(f"최신 데이터로 갱신했습니다.\n(발행 {rgen})"))
+                        data, tag = http_fetch(f"{url}/{name}", etag=old[0] if same else "",
+                                               step=step if name != "banner.png" else None)
+                    except urllib.error.HTTPError as e:
+                        if e.code == 404:
+                            continue
+                        raise
+                    if data is None:
+                        continue
+                    if name == "universities.json":
+                        ui(self._busy, "새 자료 읽는 중", "받기")
+                        univs = parse_univs(data.decode("utf-8"))   # 깨졌으면 덮지 않는다
+                    write_file(p, data)
+                    tags[name] = [tag, len(data)]
+                    new = new or name != "banner.png"
+                write_file(TAGS, json.dumps(tags).encode("utf-8"))
+                write_file(os.path.join(PUBLISHED, "config.json"), http_get(f"{url}/config.json"))
+                write_file(lp, remote)            # 맨 끝에 — 앞에서 멈추면 다음에 다시 받는다
+                need = False
+                if new and univs is None:
+                    univs, need = read_univs(saved_code())
+                ui(self._data_new, new, univs, need)
             except Exception as e:
-                if not silent:
-                    self.after(0, lambda: self._toast(f"업데이트 실패: {e}\n(오프라인이면 기존 데이터 사용)"))
+                if self._loud:
+                    ui(self._toast, f"업데이트 실패: {e}\n(오프라인이면 기존 데이터 사용)")
+            finally:
+                ui(self._fetch_end)
         threading.Thread(target=work, daemon=True).start()
+
+    def _fetch_end(self):
+        self._fetching = self._loud = False
+        self._busy("", "받기")
+
+    def _data_new(self, new, univs, need):
+        """받은 자료로 바꾼다. 자료가 그대로면 다시 계산하지 않는다."""
+        self.cfg = load_config()
+        self._load_banner()
+        if need:
+            self._ask_code()
+        elif new:
+            self.univs = univs or {}
+            self._refresh_filters()
+            self.recompute()
+            self._say("새 자료로 바꿨습니다")
+        elif self._loud:
+            self._say("이미 최신 자료입니다")
+
+    def _say(self, text, ms=6000):
+        """잠깐 알리는 말은 위쪽에 적는다. 창을 띄우면 하던 입력이 끊기고 1초쯤 멈춘다."""
+        self._busy(text, "알림")
+        if getattr(self, "_say_off", None):
+            self.after_cancel(self._say_off)
+        self._say_off = self.after(ms, lambda: self._busy("", "알림"))
 
     def _toast(self, msg, ms=4500):
         try:

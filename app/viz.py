@@ -199,9 +199,18 @@ def _curve(pts, n=14):
 
 
 def paint_hero(cv, H, radius):
-    """물감 바탕을 칠한 그림과 붓."""
+    """물감 바탕을 칠한 그림과 붓. 바탕은 크기와 색이 같으면 다시 칠하지 않는다."""
     C, W = cv.C, cv.W
-    im, d = cv.art(H)
+    key = (W, H, radius, cv.bg, C["hero1"], C["hero2"], C["hero3"])
+    if getattr(cv, "_paint_key", None) != key:
+        cv._paint, cv._paint_key = _hero_paint(cv, H, radius), key
+    im = cv._paint.copy()
+    return im, ImageDraw.Draw(im, "RGBA")
+
+
+def _hero_paint(cv, H, radius):
+    C, W = cv.C, cv.W
+    im, _d = cv.art(H)
     c1, c2, c3 = (uikit._rgb(C[k]) for k in ("hero1", "hero2", "hero3"))
     small = Image.new("RGB", (48, 16))
     for x in range(48):
@@ -218,7 +227,7 @@ def paint_hero(cv, H, radius):
     ImageDraw.Draw(mask).rounded_rectangle(
         [0, 0, W * K - 1, H * K - 1], radius * K, fill=255)
     im.paste(paint, (0, 0), mask)
-    return im, d
+    return im
 
 
 def hero(cv, m):
@@ -348,8 +357,8 @@ def histogram(cv, bins, my, inside, total):
     if my is not None:
         x = X(my)
         d.line([x * K, 18 * s * K, x * K, base * K], fill=C["text"], width=round(2 * s * K))
-        fx = max(31 * s, min(w - 31 * s, x))
-        rr(d, [(fx - 31 * s) * K, 0, (fx + 31 * s) * K, 20 * s * K],
+        fx = max(37 * s, min(w - 37 * s, x))
+        rr(d, [(fx - 37 * s) * K, 0, (fx + 37 * s) * K, 20 * s * K],
                             7 * s * K, fill=C["text"])
     rows = (("컷 안쪽", inside, "accent"), ("컷 바깥", total - inside, "far"))
     tile = (H - 8 * s) / 2
@@ -361,7 +370,7 @@ def histogram(cv, bins, my, inside, total):
                              (W - side + 20 * s) * K, (y + 22 * s) * K], 2.5 * s * K, fill=C[col])
     cv.put(im)
     if my is not None:
-        cv.text(fx, 10 * s, "나 %.2f" % my, 11, True, C["card"], "center")
+        cv.text(fx, 10 * s, "학생 %.2f" % my, 11, True, C["card"], "center")
     for g in range(1, 10):
         cv.text(min(w - 5 * s, max(5 * s, X(g))), H - 9 * s, str(g), 10, False, C["muted"], "center")
     for i, (t, n, _c) in enumerate(rows):
