@@ -943,11 +943,13 @@ class Lite(ctk.CTk):
             "grad_year": self.grad_year_var.get(),
             "sem_active": getattr(self, "sem_active", {}),
             "year_active": getattr(self, "year_active", {}),
-            #  self.student 는 dict 다. getattr 로 꺼내면 늘 {} 였고
-            #  학년 비중·수능 등급이 저장되지 않았다.
             "weights": self.student.get("weights", {}),
             "subjects": self.subjects,
-            "suneung": self.student.get("suneung", {}),
+            #  **칸에 적힌 것을 적는다.** self.student["suneung"] 은 처음 값
+            #  (3·3·3·4) 그대로라, 저장하면 학생이 넣은 등급이 사라졌다.
+            "suneung": {**{a: e.get().strip() for a, e in self.suneung_entries.items()},
+                        "수학선택": self.math_var.get()},
+            "baekbunwi": {a: e.get().strip() for a, e in self.baekbunwi_entries.items()},
             "suneung_detail": self.student.get("suneung_detail", {}),
             "tamgu": getattr(self, "tamgu", []),
         }
@@ -1005,7 +1007,19 @@ class Lite(ctk.CTk):
                 if k in getattr(self, "suneung_entries", {}):
                     self.suneung_entries[k].delete(0, "end")
                     self.suneung_entries[k].insert(0, str(v))
-            
+            ms = (st.get("suneung") or {}).get("수학선택")
+            if ms in self.math_menu.cget("values"):
+                self.math_var.set(ms)
+            #  없으면 비운다 — 앞 학생의 백분위가 남으면 안 된다
+            bb = st.get("baekbunwi")
+            for a, e in self.baekbunwi_entries.items():
+                e.delete(0, "end")
+                if (bb or {}).get(a):
+                    e.insert(0, bb[a])
+            if bb is None:
+                self._toast("예전 저장본에는 수능 등급과 백분위가 빠져 있습니다.\n"
+                            "수능 칸을 확인하고 다시 저장해 주세요.")
+
             # extract class/num/name from key
             import re
             m = re.match(r"(\d+)반\s+(\d+)번\s+(.+)", key)
@@ -2612,7 +2626,11 @@ class Lite(ctk.CTk):
         if c is None:
             return
         pct = c.pct
-        cv.text(mid - 76 * s, 38 * s, "내 백분위" if pct else "내 내신", 12, fill=wt, anchor="e")
+        _, own, sys_ = engine.naesin_avg_on_cut(self._st)
+        #  5등급제 학생에게는 옮긴 값이 보인다 — 넣은 값을 함께 적는다
+        mine = ("내 백분위" if pct else "내 내신" if sys_ == 9 or own is None
+                else f"내 내신 {own:.2f} 환산")
+        cv.text(mid - 76 * s, 38 * s, mine, 12, fill=wt, anchor="e")
         cv.text(mid - 76 * s, 74 * s, "–" if c.my is None else c.fmt(c.my), 31, True, wt, "e")
         if c.gap is not None:
             cv.text(mid, H / 2 + 11 * s, viz.gap_text(c), 13, True,

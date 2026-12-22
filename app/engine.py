@@ -280,8 +280,6 @@ BANDS = ["안정", "적정", "소신", "위험", "매우위험"]
 
 #  어디가 입결 컷의 등급 체계. 2027학년도까지 합격자는 전부 9등급제다.
 IPGYEOL_CUT_SYSTEM = 9
-#  5등급 내신을 9등급으로 옮겨 견줄지. 판정이 달라지는 일이라 따로 정한다.
-CONVERT_5_TO_9 = False
 
 
 def naesin_avg_on_cut(student):
@@ -297,7 +295,7 @@ def naesin_avg_on_cut(student):
     """
     sys_ = int(student.get("grade_system") or 9)
     own = _naesin_avg(student)
-    if sys_ == IPGYEOL_CUT_SYSTEM or own is None or not CONVERT_5_TO_9:
+    if sys_ == IPGYEOL_CUT_SYSTEM or own is None:
         return own, own, sys_
     moved = gyogwa.to_scale_system(student.get("naesin") or {},
                                    sys_, IPGYEOL_CUT_SYSTEM)
@@ -420,7 +418,7 @@ def eligibility_failure(elig, student):
 
 def _navg_label(cut_avg, own_avg, sys_):
     """근거 칸에 적을 내신. 5등급제 학생이면 자기 숫자와 옮긴 숫자를 함께."""
-    if sys_ == IPGYEOL_CUT_SYSTEM or not CONVERT_5_TO_9:
+    if sys_ == IPGYEOL_CUT_SYSTEM:
         return f"{cut_avg:.2f}"
     return f"{own_avg:.2f}({sys_}등급제)→9등급 {cut_avg:.2f}"
 

@@ -408,8 +408,12 @@ def band_bar(cv, cnt, order, picked, on_pick):
         spots.append((x, y, b))
     cv.put(im)
     for x, y, b in spots:
-        cv.text(x + 20 * s, y + ch / 2, b, 11, False, C["muted"])
-        cv.text(x + cw - 8 * s, y + ch / 2, f"{cnt.get(b, 0):,}", 12, True, None, "e")
+        n = cv.text(x + cw - 8 * s, y + ch / 2, f"{cnt.get(b, 0):,}", 12, True, None, "e")
+        for size in (11, 10, 9, 8):               # 네 자리면 이름을 줄여 겹치지 않게
+            t = cv.text(x + 20 * s, y + ch / 2, b, size, False, C["muted"])
+            if size == 8 or cv.bbox(t)[2] <= cv.bbox(n)[0]:
+                break
+            cv.delete(t)
 
     def click(e):
         for x, y, b in spots:
