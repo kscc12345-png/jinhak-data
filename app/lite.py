@@ -6,7 +6,7 @@ lite.py — 진학 분석기 (라이트 뷰어)
 PDF 처리·OCR 없음. 원문은 미리 만들어진 이미지로 본다.
 없는 대학은 이메일로 관리자에게 요청.
 """
-import os, sys, re, json, webbrowser, threading, urllib.request, ssl
+import os, sys, re, json, copy, webbrowser, threading, urllib.request, ssl
 import tkinter as tk
 from tkinter import ttk
 import customtkinter as ctk
@@ -16,25 +16,29 @@ BASE = os.path.dirname(APP)
 PUBLISHED = os.environ.get("JINHAK_DATA") or os.path.join(BASE, "published")
 PAGES = os.path.join(PUBLISHED, "pages")
 sys.path.insert(0, APP)
-import engine, features, meta, gradesheet
+import engine, features, meta, gradesheet, guidecards, uikit, viz
+from uikit import Entry, Label, Plain, Segment
 
-C = {
-    "bg": "#080c17", "card": "#111a2e", "card2": "#18233c", "muted": "#8a97b0",
-    "text": "#eaf1ff", "line": "#233150", "accent": "#22d3ee", "blue": "#3b82f6",
-    "purple": "#8b5cf6", "orange": "#fb923c", "green": "#34d399", "yellow": "#fbbf24",
-    "red": "#f87171", "gray": "#64748b", "cyan": "#22d3ee",
-}
-BAND_COLOR = {"안정": C["green"], "적정": C["accent"], "소신": C["yellow"],
-              "위험": C["orange"], "매우위험": C["red"],
-              "지원불가": C["gray"], "판정보류": C["gray"]}
+PREFS = os.path.join(BASE, "data", "ui.json")
+#  색은 역할 이름으로만 쓴다. 값은 uikit.palette 가 만들고, 사용자가 색을
+#  바꾸면 이 dict 의 속이 바뀐다(uikit.retheme).
+C = uikit.palette(**uikit.load_prefs(PREFS))
+uikit.set_defaults(C)
+
+
+def band_color(band):
+    """판정 이름을 쓸 때의 글자색. 칠하는 색은 viz.FILL 이다."""
+    return C[viz.INK.get(band, "gray")]
+
+
 BAND_ORDER = ["안정", "적정", "소신", "위험", "매우위험", "판정보류", "지원불가"]
 FIXED_SUBS = ["국어", "수학", "영어", "한국사"]
 SUBS = ["국어", "수학", "영어", "사회", "과학", "한국사"]
 FONT = "Malgun Gothic"
 SEMESTERS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
 
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+ctk.set_appearance_mode(
+    "light" if uikit.load_prefs(PREFS)["mode"] == "밝게" else "dark")
 
 
 # 수능최저 기준이 **이 학과 것인지** 알려 준다 (unit.match).
@@ -61,6 +65,65 @@ MATCH_LABEL = {
 #  4개 합 5 인데 이 줄에는 아무것도 없었다(실측).
 MATCH_CAUTION = {"단과일치", "단과일치(타전형)", "이름일치(타전형)",
                  "계열추정", "전형공통", "미확인", "어디가"}
+
+
+GUIDE = os.path.join(PUBLISHED, "guide_cards.json")
+GUIDE_OFF = os.path.join(BASE, "data", "guide_dismissed.json")
+GUIDE_ROLE = {"확정": "green", "예고": "yellow", "소문": "blue"}
+
+
+class GuideCard(ctk.CTkFrame):
+    """안내 카드 한 장. 평소엔 한 줄, 누르면 설명·출처가 펴진다.
+
+    width 는 카드가 놓일 자리의 폭이다. <Configure> 로 따라가게 하지 말 것 —
+    줄바꿈이 폭을 바꾸고 그 폭이 다시 줄바꿈을 바꿔 창이 멈췄다(2026-12-18).
+    on_open 을 주면 그 자리에서 펴지 않고 그것을 부른다.
+    """
+
+    def __init__(self, master, card, width, on_dismiss=None, on_open=None):
+        super().__init__(master, fg_color=C["card2"], corner_radius=10,
+                         border_width=1, border_color=C["line"])
+        self._open = False
+        head = ctk.CTkFrame(self, fg_color="transparent", cursor="hand2")
+        head.pack(fill="x", padx=12, pady=8)
+        chip = Label(head, text=card["status"], font=(FONT, 11), width=38,
+                            height=20, text_color=C[GUIDE_ROLE[card["status"]]])
+        chip.pack(side="left", padx=(0, 8))
+        self._arrow = Label(head, text="보기" if on_open else "펼치기", font=(FONT, 11),
+                                   text_color=C["muted"])
+        self._arrow.pack(side="right", padx=(8, 0))
+        title = Label(head, text=card["title"], font=(FONT, 12),
+                             wraplength=width - 130, text_color=C["text"], justify="left", anchor="w")
+        title.pack(side="left", fill="x", expand=True)
+        for w in (head, chip, self._arrow, title):
+            w.bind("<Button-1>", lambda _e: (on_open or self.toggle)())
+
+        self._more = Plain(self)
+        body = Label(self._more, text=card["body"], font=(FONT, 12),
+                            wraplength=width - 30, text_color=C["text"], justify="left", anchor="w")
+        body.pack(fill="x")
+        for s in card["sources"]:
+            lk = Label(self._more, text=f"{s['name']} {s['date']}",
+                              font=(FONT, 11, "underline"),
+                              text_color=C["blue"], cursor="hand2")
+            lk.pack(anchor="w")
+            lk.bind("<Button-1>", lambda _e, u=s["url"]: webbrowser.open(u))
+        foot = Plain(self._more); foot.pack(fill="x")
+        Label(foot, text=f"다시 확인 {card['recheck']:%Y.%m}", font=(FONT, 11),
+                     text_color=C["muted"]).pack(side="left")
+        if on_dismiss:
+            ctk.CTkButton(foot, text="다시 보지 않기", width=90, height=24,
+                          font=(FONT, 11), fg_color="transparent",
+                          hover_color=C["line"], text_color=C["muted"],
+                          command=on_dismiss).pack(side="right")
+
+    def toggle(self):
+        self._open = not self._open
+        self._arrow.configure(text="접기" if self._open else "펼치기")
+        if self._open:
+            self._more.pack(fill="x", padx=12, pady=(0, 8))
+        else:
+            self._more.pack_forget()
 
 
 class FlowFrame(ctk.CTkFrame):
@@ -143,7 +206,9 @@ def save_code(code):
 
 # 자동 업데이트 대상 앱 모듈(publish.LITE_MODULES 와 동일해야 함)
 LITE_MODULES = ["lite.py", "engine.py", "assemble.py", "suneung.py", "gyogwa.py",
-                "model.py", "meta.py", "cryptobox.py", "features.py", "srcref.py", "version.json"]
+                "model.py", "meta.py", "cryptobox.py", "features.py", "srcref.py",
+                "gradesheet.py", "guidecards.py", "uikit.py", "viz.py",
+                "version.json"]
 
 
 def local_version_info():
@@ -236,6 +301,16 @@ class Lite(ctk.CTk):
         self.grade_entries = {}; self.ach_entries = {}; self.raw_entries = {}; self.unit_entries = {}; self.suneung_entries = {}; self.weight_entries = {}
         self.baekbunwi_entries = {}
         self.results = []
+        self.band_pick = None         # 판정 분포에서 누른 이름
+        self._st = {}                 # 마지막으로 계산한 학생
+        self._before_band = []        # 판정 거르기만 빼고 다 거른 줄
+        self.prefs = uikit.load_prefs(PREFS)
+        self._calc_key = self._calc_univs = self._calc_rows = None
+        self._job = 0                 # 계산 번호 — 새 계산이 오면 앞의 것은 버린다
+        self._fill = 0                # 표 채우기 번호
+        self.guide = guidecards.load(GUIDE)
+        self.guide_off = guidecards.load_dismissed(GUIDE_OFF)
+        self.guide_slots = {}         # 자리 이름 → [틀, 지금 카드, 보이기, 숨기기, 폭]
         self.minsize(1100, 700)
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._quit_app)   # 닫으면 완전 종료(재실행 대비)
@@ -250,7 +325,26 @@ class Lite(ctk.CTk):
         os._exit(0)
 
     def _ensure_data(self):
-        univs, need = read_univs(saved_code())
+        """자료는 뒤에서 읽는다 — 10MB 를 푸는 동안 창이 얼어 있었다."""
+        self._busy("자료 읽는 중")
+        box = {}
+
+        def work():
+            try:
+                box["r"] = read_univs(saved_code())
+            except Exception:
+                box["r"] = ({}, False)
+
+        def wait():
+            if "r" not in box:
+                self.after(30, wait)
+                return
+            self._busy("")
+            self._data_ready(*box["r"])
+        threading.Thread(target=work, daemon=True).start()
+        wait()
+
+    def _data_ready(self, univs, need):
         if need:
             self._ask_code()
             return
@@ -259,9 +353,10 @@ class Lite(ctk.CTk):
         if self.univs:
             self.recompute()
         else:
-            self._toast("데이터가 없습니다. '최신 데이터 받기'를 누르거나 관리자에게 문의하세요.")
+            self._toast("데이터가 없습니다. '데이터 받기'를 누르거나 관리자에게 문의하세요.")
         if self.cfg.get("update_url"):
             self.after(400, lambda: self._fetch_data(silent=True))
+            self.after(800, self._fetch_guide)
             self.after(1500, self._check_app_update)   # 앱(코드) 새 버전 확인
 
     def _check_app_update(self):
@@ -296,14 +391,14 @@ class Lite(ctk.CTk):
         win.resizable(False, False)
         win.protocol("WM_DELETE_WINDOW", lambda: None)
         win.grab_set()
-        ctk.CTkLabel(win, text=f"🔔 새 버전(v{remote_ver})이 있습니다", font=("Malgun Gothic", 17, "bold"),
+        Label(win, text=f"새 버전(v{remote_ver})이 있습니다", font=("Malgun Gothic", 17, "bold"),
                      text_color=C["text"]).pack(pady=(22, 6))
-        ctk.CTkLabel(win, text="프로그램을 최신 버전으로 업데이트해야 합니다.\n"
+        Label(win, text="프로그램을 최신 버전으로 업데이트해야 합니다.\n"
                      "업데이트 후 자동으로 다시 시작됩니다.",
                      font=("Malgun Gothic", 12), text_color=C["muted"],
                      justify="center").pack(pady=(0, 6))
-        row = ctk.CTkFrame(win, fg_color="transparent"); row.pack(pady=14)
-        ctk.CTkButton(row, text="지금 업데이트", width=200, fg_color=C["blue"],
+        row = Plain(win); row.pack(pady=14)
+        ctk.CTkButton(row, text="지금 업데이트", width=200, fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"],
                       font=("Malgun Gothic", 14, "bold"),
                       command=lambda: (win.destroy(),
                                        self._do_app_update(mods))).pack(padx=8)
@@ -336,10 +431,10 @@ class Lite(ctk.CTk):
         win.grab_set()
         win.lift()
         win.attributes("-topmost", True)
-        ctk.CTkLabel(win, text="✅ 업데이트 완료!\n다시 시작합니다.",
+        Label(win, text="업데이트 완료!\n다시 시작합니다.",
                      font=("Malgun Gothic", 16, "bold"), text_color=C["text"],
                      justify="center").pack(pady=(30, 10))
-        ctk.CTkButton(win, text="확인", width=120, fg_color=C["blue"],
+        ctk.CTkButton(win, text="확인", width=120, fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"],
                       font=("Malgun Gothic", 13, "bold"),
                       command=lambda: self._do_restart()).pack(pady=10)
 
@@ -359,7 +454,7 @@ class Lite(ctk.CTk):
                 w.geometry("400x120"); w.configure(fg_color=C["card"])
                 w.resizable(False, False); w.attributes("-topmost", True)
                 w.protocol("WM_DELETE_WINDOW", lambda: None)
-                self._proglabel = ctk.CTkLabel(w, text="", font=("Malgun Gothic", 13),
+                self._proglabel = Label(w, text="", font=("Malgun Gothic", 13),
                     text_color=C["text"], wraplength=360, justify="left")
                 self._proglabel.pack(expand=True, padx=18, pady=18)
                 self._progwin = w
@@ -377,15 +472,13 @@ class Lite(ctk.CTk):
 
     def _refresh_filters(self):
         """데이터 로드/갱신 후 대학 드롭다운·학년도 탭을 실제 목록으로 갱신."""
-        try:
-            names = ["전체 대학"] + sorted(u["name"] for u in self.univs.values())
-            self.univ_menu.configure(values=names)
-            years = sorted({u.get("year") for u in self.univs.values() if u.get("year")},
-                           reverse=True)
-            #  year_seg(성적 입력의 1·2·3학년)가 아니라 거르기의 학년도다
-            self.year_filter_seg.configure(values=["전체"] + [f"{y}학년도" for y in years])
-        except Exception:
-            pass
+        names = ["전체 대학"] + sorted(u["name"] for u in self.univs.values())
+        self.univ_menu.configure(values=names)
+        years = sorted({u.get("year") for u in self.univs.values() if u.get("year")},
+                       reverse=True)
+        #  전에는 year_seg(성적 입력의 1·2·3학년)를 바꿔 놓아서, 자료를 읽고
+        #  나면 학년 단추가 '전체 · 2027학년도' 가 되고 누르면 죽었다.
+        self.year_filter_seg.configure(values=["전체"] + [str(y) for y in years])
 
     def _top(self):
         """항상 최상단에 뜨는 새 창 생성."""
@@ -401,14 +494,14 @@ class Lite(ctk.CTk):
         win.configure(fg_color=C["card"]); win.transient(self)
         try: win.grab_set()
         except Exception: pass
-        ctk.CTkLabel(win, text="🔒 접근 코드", font=("Malgun Gothic", 17, "bold"),
+        Label(win, text="접근 코드", font=("Malgun Gothic", 17, "bold"),
                      text_color=C["text"]).pack(pady=(22, 4))
-        ctk.CTkLabel(win, text="관리자에게 받은 접근 코드를 입력하세요.",
+        Label(win, text="관리자에게 받은 접근 코드를 입력하세요.",
                      font=("Malgun Gothic", 12), text_color=C["muted"]).pack()
         ent = ctk.CTkEntry(win, width=250, show="●", justify="center",
                            fg_color=C["card2"], border_color=C["line"],
                            font=("Malgun Gothic", 14)); ent.pack(pady=14)
-        msg = ctk.CTkLabel(win, text="", text_color=C["red"], font=("Malgun Gothic", 11))
+        msg = Label(win, text="", text_color=C["red"], font=("Malgun Gothic", 11))
         msg.pack()
 
         def submit(*_):
@@ -425,75 +518,37 @@ class Lite(ctk.CTk):
                 self.recompute()
             if self.cfg.get("update_url"):
                 self.after(400, lambda: self._fetch_data(silent=True))
-        ctk.CTkButton(win, text="확인", command=submit, fg_color=C["blue"],
+        ctk.CTkButton(win, text="확인", command=submit, fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"],
                       width=120, font=("Malgun Gothic", 13)).pack(pady=8)
         ent.bind("<Return>", submit); ent.focus()
 
     def _toggle_drawer(self):
+        self.drawer_open = not self.drawer_open
         if self.drawer_open:
-            self.drawer.place_forget()
-            self.drawer_open = False
+            self.drawer.grid()
         else:
-            self.drawer.place(relx=0, rely=0, relheight=1)
-            self.drawer.lift()
-            self.drawer_open = True
+            self.drawer.grid_remove()
+        self.toggle_btn.configure(text="입력 닫기" if self.drawer_open else "성적 입력")
             
-    def _click_inside(self, event, widget):
-        """클릭 지점이 이 위젯의 **자리** 안인가.
 
-        위젯 부모 사슬로 따지면 안 된다. '＋ 일반' 같은 과목 추가 버튼은
-        눌리는 순간 `_rebuild_electives()` 가 자기 자신을 파괴한다. 그러면
-        사슬을 탈 위젯이 사라져서 '드로어 밖 클릭' 으로 잘못 판정되고,
-        과목은 추가되는데 설정 창이 함께 닫혔다.
-
-        자리는 위젯이 사라져도 남는다. 그래서 좌표로 따진다.
-        """
-        try:
-            if not widget or not widget.winfo_exists():
-                return False
-            x, y = widget.winfo_rootx(), widget.winfo_rooty()
-            return (x <= event.x_root <= x + widget.winfo_width()
-                    and y <= event.y_root <= y + widget.winfo_height())
-        except Exception:
-            #  모르면 **닫지 않는다.** 잘못 닫는 쪽이 사용자에게 더 나쁘다.
-            return True
-
-    def _on_app_click(self, event):
-        if not getattr(self, "drawer_open", False):
-            return
-        if self._click_inside(event, getattr(self, "drawer", None)):
-            return
-        if self._click_inside(event, getattr(self, "toggle_btn", None)):
-            return      # 토글 버튼은 자기 command 가 여닫는다
-        self._toggle_drawer()
 
     def _card(self, parent, **kw):
-        return ctk.CTkFrame(parent, fg_color=C["card"], corner_radius=16,
-                            border_width=1, border_color=C["line"], **kw)
+        return ctk.CTkFrame(parent, fg_color=C["card"], corner_radius=20,
+                            **kw)
 
-    def _badge(self, parent, emoji, color):
-        b = ctk.CTkFrame(parent, fg_color=color, corner_radius=10, width=34, height=34)
-        b.pack_propagate(False)
-        ctk.CTkLabel(b, text=emoji, font=(FONT, 15), text_color="#08111f").pack(expand=True)
-        return b
+    def _title(self, parent, text, size=14):
+        return Label(parent, text=text, font=(FONT, size, "bold"), text_color=C["text"])
 
-    def _section(self, parent, emoji, title, color=None, sub=None):
-        color = color or C["accent"]
-        card = self._card(parent); card.pack(fill="x", pady=(0, 12))
-        head = ctk.CTkFrame(card, fg_color="transparent")
-        head.pack(fill="x", padx=16, pady=(14, 4))
-        self._badge(head, emoji, color).pack(side="left")
-        box = ctk.CTkFrame(head, fg_color="transparent"); box.pack(side="left", padx=10)
-        ctk.CTkLabel(box, text=title, font=(FONT, 14, "bold"),
-                     text_color=C["text"]).pack(anchor="w")
-        if sub:
-            ctk.CTkLabel(box, text=sub, font=(FONT, 11),
-                         text_color=C["muted"]).pack(anchor="w")
-        return card
+    def _section(self, parent, title):
+        """입력 묶음 하나. 제목 아래 내용이 이어진다."""
+        box = Plain(parent); box.pack(fill="x", pady=(0, 14))
+        Label(box, text=title, font=(FONT, 14, "bold"),
+              text_color=C["text"]).pack(anchor="w", padx=16, pady=(6, 6))
+        return box
 
     def _mini_entry(self, parent, w=64, ph=""):
-        return ctk.CTkEntry(parent, width=w, justify="center", placeholder_text=ph,
-                            fg_color=C["card2"], border_color=C["line"], font=(FONT, 13))
+        return Entry(parent, width=w, justify="center", placeholder_text=ph,
+                     font=(FONT, 12))
 
     #  ── 과목 행 식별 ────────────────────────────────────────────
     #
@@ -540,9 +595,9 @@ class Lite(ctk.CTk):
         win.geometry("430x300")
         win.configure(fg_color=C["bg"])
         win.resizable(False, False)
-        ctk.CTkLabel(win, text="어떤 교과의 과목인가요?",
+        Label(win, text="어떤 교과의 과목인가요?",
                      font=(FONT, 15, "bold"), text_color=C["text"]).pack(pady=(18, 4))
-        ctk.CTkLabel(win, text="성적표에 적힌 교과를 고르세요 "
+        Label(win, text="성적표에 적힌 교과를 고르세요 "
                                "(계열과 무관합니다)",
                      font=(FONT, 11), text_color=C["muted"]).pack(pady=(0, 12))
         picked = {"v": None}
@@ -551,13 +606,13 @@ class Lite(ctk.CTk):
             picked["v"] = k
             win.destroy()
 
-        grid = ctk.CTkFrame(win, fg_color="transparent")
+        grid = Plain(win)
         grid.pack(pady=4, padx=16, fill="x")
         for i, (label, area) in enumerate(gradesheet.GYOGWA_CHOICES):
             r, cc = divmod(i, 3)
             grid.grid_columnconfigure(cc, weight=1)
             ctk.CTkButton(grid, text=label, height=32, font=(FONT, 12),
-                          fg_color=C["card2"], hover_color=C["blue"],
+                          fg_color=C["card2"], hover_color=C["tint"],
                           text_color=C["text"],
                           command=lambda k=area: pick(k)
                           ).grid(row=r, column=cc, sticky="ew", padx=4, pady=4)
@@ -571,62 +626,79 @@ class Lite(ctk.CTk):
     def _build(self):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
-        head = ctk.CTkFrame(self, fg_color="transparent")
-        head.grid(row=0, column=0, columnspan=2, sticky="ew", padx=18, pady=(16, 4))
-        ctk.CTkLabel(head, text="🎓  진학 분석기", font=("Malgun Gothic", 24, "bold"),
-                     text_color=C["text"]).pack(side="left")
-        ctk.CTkLabel(head, text="라이트 뷰어", font=("Malgun Gothic", 13),
-                     text_color=C["purple"]).pack(side="left", padx=10)
-        fs = ctk.CTkFrame(head, fg_color="transparent"); fs.pack(side="left", padx=12)
-        ctk.CTkButton(fs, text="가－", width=44, height=28, font=("Malgun Gothic", 12),
-            fg_color=C["card2"], hover_color=C["line"],
-            command=lambda: self._apply_font_scale(-0.1)).pack(side="left", padx=2)
-        ctk.CTkButton(fs, text="+", width=44, height=28, font=("Malgun Gothic", 13, "bold"),
-            fg_color=C["card2"], hover_color=C["line"],
-            command=lambda: self._apply_font_scale(0.1)).pack(side="left", padx=2)
-            
-        self.toggle_btn = ctk.CTkButton(head, text="☰ 성적 입력 및 설정", width=140, font=("Malgun Gothic", 12, "bold"), fg_color=C["card2"], hover_color=C["line"], text_color=C["text"], command=self._toggle_drawer)
-        self.toggle_btn.pack(side="left", padx=12)
-        ctk.CTkButton(head, text="✉️ 없는 대학 요청", font=("Malgun Gothic", 12),
-                      fg_color=C["card2"], hover_color=C["line"], width=140,
-                      command=self._request).pack(side="right")
-        ctk.CTkButton(head, text="🔄 최신 데이터 받기", font=("Malgun Gothic", 12),
-                      fg_color=C["blue"], hover_color=C["blue"], width=150,
-                      command=self._update).pack(side="right", padx=8)
+        head = Plain(self, fg_color=C["bg"])
+        head.grid(row=0, column=0, sticky="ew")
+        bar = Plain(head); bar.pack(fill="x", padx=20, pady=(12, 0))
 
-        # main container
-        self.right = ctk.CTkFrame(self, fg_color="transparent")
-        self.right.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=18, pady=8)
+        def hbtn(text, width, cmd, side, pad, main=False):
+            b = ctk.CTkButton(bar, text=text, width=width, height=34, corner_radius=12,
+                              font=(FONT, 12), fg_color=C["accent" if main else "card"],
+                              hover_color=C["hover" if main else "tint"],
+                              text_color=C["on" if main else "text"], command=cmd)
+            b.pack(side=side, padx=pad)
+            return b
+        Label(bar, text="진학 분석기", font=(FONT, 20, "bold"),
+              text_color=C["text"]).pack(side="left")
+        self.toggle_btn = hbtn("입력 닫기", 90, self._toggle_drawer, "left", (18, 0), True)
+        self.busy_note = Label(bar, text="", font=(FONT, 12), text_color=C["muted"])
+        self.busy_note.pack(side="left", padx=(14, 0))
+        hbtn("화면 색", 76, self._open_colors, "right", (6, 0))
+        hbtn("대학 요청", 84, self._request, "right", (6, 0))
+        #  안내 글이 아직 없으면(처음 켠 날·받기 전) 빈 창을 여는 단추는 숨긴다
+        self.guide_btn = hbtn("2028 입시 안내", 112, self._open_guide, "right", (6, 0))
+        self.data_btn = hbtn("데이터 받기", 92, self._update, "right", (6, 0))
+        self._show_guide_btn()
+        hbtn("가＋", 40, lambda: self._apply_font_scale(0.1), "right", (3, 12))
+        hbtn("가－", 40, lambda: self._apply_font_scale(-0.1), "right", 0)
 
-        # drawer overlay
-        self.drawer_open = False
-        self.drawer = ctk.CTkFrame(self.right, fg_color=C["bg"], corner_radius=12, border_width=1, border_color=C["line"], width=460)
+        body = Plain(self)
+        body.grid(row=1, column=0, sticky="nsew", padx=16, pady=14)
+        body.grid_columnconfigure(1, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+
+        #  왼쪽 — 성적 입력. 세 쪽으로 나눠 한 번에 하나만 그린다.
+        self.drawer_open = True
+        self.drawer = self._card(body, width=440)
+        self.drawer.grid(row=0, column=0, sticky="nsw", padx=(0, 14))
         self.drawer.pack_propagate(False)
-        dh = ctk.CTkFrame(self.drawer, fg_color="transparent"); dh.pack(fill="x", padx=20, pady=(16, 8))
-        ctk.CTkLabel(dh, text="성적 입력 및 설정", font=("Malgun Gothic", 18, "bold"), text_color=C["text"]).pack(side="left")
-        ctk.CTkButton(dh, text="✕ 닫기", width=60, fg_color=C["card2"], hover_color=C["line"], text_color=C["text"], command=self._toggle_drawer).pack(side="right")
-        self.left = ctk.CTkScrollableFrame(self.drawer, fg_color="transparent")
-        self.left.pack(fill="both", expand=True, padx=4, pady=4)
-        self._build_inputs(self.left)
+        self.page_seg = Segment(self.drawer, ["기본", "내신", "수능"], C,
+                                command=self._show_page, font=(FONT, 13), pad=34)
+        self.page_seg.pack(anchor="w", padx=20, pady=(16, 8))
+        self.left = ctk.CTkScrollableFrame(self.drawer, fg_color=C["card"])
+        self.left.pack(fill="both", expand=True, padx=4, pady=(0, 8))
+        self.pages = {k: Plain(self.left) for k in ("기본", "내신", "수능")}
+        self._build_inputs(self.pages)
+        self._show_page("기본")
+
+        #  오른쪽 — 결과
+        self.right = Plain(body)
+        self.right.grid(row=0, column=1, sticky="nsew")
         self.right.grid_columnconfigure(0, weight=1)
-        self.right.grid_rowconfigure(3, weight=1)
+        self.right.grid_rowconfigure(4, weight=1)
         self._build_stats(self.right)
-        self._build_chart(self.right)
-        self._build_filters(self.right)
+        self._guide_slot("result", self.right, 1000,
+                         grid=dict(row=3, column=0, sticky="ew", pady=(0, 10)))
         self._build_table(self.right)
-        self.bind_all("<Button-1>", self._on_app_click, add="+")
-        # 하단 배너
-        self.banner = ctk.CTkFrame(self, fg_color=C["card2"], corner_radius=0, height=62)
-        self.banner.grid(row=2, column=0, columnspan=2, sticky="ew")
-        self.banner.grid_propagate(False)
+        self._apply_axes(recompute=False)     # 세 축 안내 문구를 처음부터 채운다
+        #  하단 배너 — 실을 것이 있을 때만 자리를 차지한다
+        self.banner = ctk.CTkFrame(self, fg_color=C["card"], corner_radius=0, height=62)
+        self.banner.pack_propagate(False)
         self._load_banner()
+
+    def _show_page(self, name):
+        for k, p in self.pages.items():
+            if k != name:
+                p.pack_forget()
+        self.pages[name].pack(fill="x")
+        self.left._parent_canvas.yview_moveto(0)
 
     def _load_banner(self):
         for w in self.banner.winfo_children():
-            w.destroy()
+            if isinstance(w, (ctk.CTkLabel, Label)):      # 틀의 제 캔버스는 둔다
+                w.destroy()
         bp = os.path.join(PUBLISHED, "banner.png")
         link = self.cfg.get("banner_link", "")
-        placed = False
+        lbl = None
         if os.path.exists(bp):
             try:
                 from PIL import Image
@@ -635,80 +707,104 @@ class Lite(ctk.CTk):
                 ci = ctk.CTkImage(light_image=im, dark_image=im, size=(w, h))
                 lbl = ctk.CTkLabel(self.banner, image=ci, text=""); lbl.image = ci
                 lbl.pack(pady=6)
-                if link:
-                    lbl.configure(cursor="hand2")
-                    lbl.bind("<Button-1>", lambda e: webbrowser.open(link))
-                placed = True
             except Exception:
-                placed = False
-        if not placed:
-            t = self.cfg.get("banner_text") or "· 배너/공지 영역 (관리자가 banner.png로 교체) ·"
-            lbl = ctk.CTkLabel(self.banner, text=t, font=("Malgun Gothic", 12),
-                               text_color=C["muted"])
+                lbl = None
+        if lbl is None and self.cfg.get("banner_text"):
+            lbl = Label(self.banner, text=self.cfg["banner_text"], font=(FONT, 12),
+                        text_color=C["muted"])
             lbl.pack(pady=19)
-            if link:
-                lbl.configure(cursor="hand2")
-                lbl.bind("<Button-1>", lambda e: webbrowser.open(link))
+        if lbl is None:
+            self.banner.grid_forget()
+            return
+        self.banner.grid(row=2, column=0, sticky="ew")
+        if link:
+            lbl.configure(cursor="hand2")
+            lbl.bind("<Button-1>", lambda e: webbrowser.open(link))
 
     # ---------- 입력 ----------
     def _build_inputs(self, p):
-        c = self._section(p, "🎯", "기본 설정", C["accent"])
-        top_row = ctk.CTkFrame(c, fg_color="transparent"); top_row.pack(fill="x", padx=16, pady=(2, 16))
-        ctk.CTkLabel(top_row, text="계열", font=(FONT, 12), text_color=C["text"]).pack(side="left")
+        c = self._section(p["기본"], "학생")
+        def _row(label):
+            r = Plain(c); r.pack(fill="x", padx=16, pady=3)
+            Label(r, text=label, width=64, anchor="w", font=(FONT, 12),
+                         text_color=C["muted"]).pack(side="left")
+            return r
+        r = _row("계열")
         self.gye_var = ctk.StringVar(value="자연")
-        ctk.CTkSegmentedButton(top_row, values=["자연", "인문"], variable=self.gye_var,
-            command=lambda _=None: self.recompute(), selected_color=C["accent"],
-            selected_hover_color=C["accent"], fg_color=C["card2"], font=(FONT, 13)
-            ).pack(side="left", padx=(8, 20))
-        ctk.CTkLabel(top_row, text="교육과정", font=(FONT, 12), text_color=C["text"]).pack(side="left")
-        self.curriculum_var = ctk.StringVar(value="현행(2015)")
-        ctk.CTkSegmentedButton(top_row, values=["현행(2015)", "2022 개정"],
-                               variable=self.curriculum_var, command=self._on_curriculum_change,
-                               fg_color=C["card2"], selected_color=C["purple"], font=(FONT, 12)).pack(side="left", padx=(8, 0))
+        Segment(r, ["자연", "인문"], C, variable=self.gye_var,
+            command=lambda _=None: self.recompute(), font=(FONT, 13)
+            ).pack(side="left")
+        #  ── 학생의 세 축 ── 내신 교육과정 · 지원 학년도 · 졸업 여부.
+        #  2015 이수 N수생은 9등급 내신으로 2028 통합수능을 친다 — 하나로
+        #  묶으면 그 학생을 틀리게 본다(engine.normalize_axes).
+        r = _row("교육과정")
+        self.curriculum_var = ctk.StringVar(value="2015")
+        Segment(r, ["2015", "2022"], C,
+                               variable=self.curriculum_var, command=self._on_curriculum_change, font=(FONT, 12)
+                               ).pack(side="left")
+        r = _row("지원")
+        self.target_var = ctk.StringVar(value="2027")
+        self.target_seg = Segment(r, [str(y) for y in engine.TARGET_YEARS], C,
+            variable=self.target_var, command=lambda _=None: self._apply_axes(), font=(FONT, 12))
+        self.target_seg.pack(side="left")
+        r = _row("졸업")
+        self.grad_var = ctk.StringVar(value="재학")
+        self.grad_seg = Segment(r, ["재학", "N수"], C,
+            variable=self.grad_var, command=lambda _=None: self._apply_axes(), font=(FONT, 12))
+        self.grad_seg.pack(side="left", padx=(0, 8))
+        self.grad_year_var = ctk.StringVar(value="")
+        self.grad_year_menu = ctk.CTkOptionMenu(
+            r, variable=self.grad_year_var, values=[""], width=90,
+            command=lambda _=None: self._apply_axes())
+        tags = Plain(c); tags.pack(fill="x", padx=16, pady=(6, 12))
+        self.axes_note = Label(tags, text="", font=(FONT, 11), text_color=C["muted"])
+        self.axes_note.pack(side="left")
+        self.axes_warn = Label(tags, text="", font=(FONT, 11), text_color=C["orange"])
+        self.axes_warn.pack(side="left", padx=(12, 0))
 
         # 학생 정보 관리
-        c2 = self._section(p, "👤", "학생 성적 저장/불러오기", C["green"], "현재 PC에만 저장됩니다")
-        r1 = ctk.CTkFrame(c2, fg_color="transparent"); r1.pack(fill="x", padx=16, pady=(4,2))
-        ctk.CTkLabel(r1, text="반", font=(FONT, 12)).pack(side="left")
+        c2 = self._section(p["기본"], "저장한 성적")
+        r1 = Plain(c2); r1.pack(fill="x", padx=16, pady=(4,2))
+        Label(r1, text="반", font=(FONT, 12)).pack(side="left")
         self.class_var = ctk.StringVar()
-        ctk.CTkEntry(r1, textvariable=self.class_var, width=40).pack(side="left", padx=4)
-        ctk.CTkLabel(r1, text="번호", font=(FONT, 12)).pack(side="left")
+        Entry(r1, textvariable=self.class_var, width=40).pack(side="left", padx=4)
+        Label(r1, text="번호", font=(FONT, 12)).pack(side="left")
         self.num_var = ctk.StringVar()
-        ctk.CTkEntry(r1, textvariable=self.num_var, width=40).pack(side="left", padx=4)
-        ctk.CTkLabel(r1, text="이름", font=(FONT, 12)).pack(side="left")
+        Entry(r1, textvariable=self.num_var, width=40).pack(side="left", padx=4)
+        Label(r1, text="이름", font=(FONT, 12)).pack(side="left")
         self.name_var = ctk.StringVar()
-        ctk.CTkEntry(r1, textvariable=self.name_var, width=80).pack(side="left", padx=4)
-        ctk.CTkButton(r1, text="저장", width=50, command=self._save_student_data, fg_color=C["accent"]).pack(side="left", padx=10)
+        Entry(r1, textvariable=self.name_var, width=80).pack(side="left", padx=4)
+        ctk.CTkButton(r1, text="저장", width=50, command=self._save_student_data,
+                      fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"]).pack(side="left", padx=10)
 
-        r2 = ctk.CTkFrame(c2, fg_color="transparent"); r2.pack(fill="x", padx=16, pady=(2,8))
+        r2 = Plain(c2); r2.pack(fill="x", padx=16, pady=(2,8))
         self.student_list_var = ctk.StringVar(value="저장된 학생 선택")
         self.student_combo = ctk.CTkOptionMenu(r2, variable=self.student_list_var, values=["선택 안 됨"], command=self._load_student_data, width=200)
         self.student_combo.pack(side="left", padx=(0, 10))
-        ctk.CTkButton(r2, text="삭제", width=50, command=self._delete_student_data, fg_color=C["orange"]).pack(side="left")
+        ctk.CTkButton(r2, text="삭제", width=50, command=self._delete_student_data).pack(side="left")
         self._refresh_student_list()
 
-        c = self._section(p, "📘", "내신 교과 등급", C["blue"], "사회·과학 추가·이름변경 가능")
-        yr_row = ctk.CTkFrame(c, fg_color="transparent"); yr_row.pack(fill="x", padx=16, pady=(2, 2))
-        ctk.CTkLabel(yr_row, text="학년", font=(FONT, 12), text_color=C["muted"]).pack(side="left", padx=(0, 6))
-        self.year_seg = ctk.CTkSegmentedButton(yr_row, values=["1학년", "2학년", "3학년"],
-            command=self._switch_year, selected_color=C["purple"], fg_color=C["card2"],
+        c = self._section(p["내신"], "내신")
+        yr_row = Plain(c); yr_row.pack(fill="x", padx=16, pady=(2, 2))
+        Label(yr_row, text="학년", font=(FONT, 12), text_color=C["muted"]).pack(side="left", padx=(0, 6))
+        self.year_seg = Segment(yr_row, ["1학년", "2학년", "3학년"], C,
+            command=self._switch_year,
             font=(FONT, 13)); self.year_seg.set("1학년")
         self.year_seg.pack(side="left")
-        sm_row = ctk.CTkFrame(c, fg_color="transparent"); sm_row.pack(fill="x", padx=16, pady=(2, 4))
-        ctk.CTkLabel(sm_row, text="학기", font=(FONT, 12), text_color=C["muted"]).pack(side="left", padx=(0, 6))
-        self.sem_seg = ctk.CTkSegmentedButton(sm_row, values=["1학기", "2학기"],
-            command=self._switch_semester, selected_color=C["blue"],
-            selected_hover_color=C["blue"], fg_color=C["card2"], font=(FONT, 13))
+        sm_row = Plain(c); sm_row.pack(fill="x", padx=16, pady=(2, 4))
+        Label(sm_row, text="학기", font=(FONT, 12), text_color=C["muted"]).pack(side="left", padx=(0, 6))
+        self.sem_seg = Segment(sm_row, ["1학기", "2학기"], C,
+            command=self._switch_semester, font=(FONT, 13))
         self.sem_seg.set("1학기"); self.sem_seg.pack(side="left")
         
-        t_row = ctk.CTkFrame(c, fg_color="transparent"); t_row.pack(fill="x", padx=16, pady=4)
-        self.semester_title = ctk.CTkLabel(t_row, text="▶ 현재 입력 중: 1학년 1학기", font=("Malgun Gothic", 14, "bold"), text_color=C["blue"])
+        t_row = Plain(c); t_row.pack(fill="x", padx=16, pady=4)
+        self.semester_title = Label(t_row, text="1학년 1학기", font=("Malgun Gothic", 14, "bold"), text_color=C["blue"])
         self.semester_title.pack(side="left")
         # 미이수 학기 — 라벨과 체크박스 6개를 한 줄에 붙였더니 서랍 폭(497px)에
         # 필요폭 881px 이 안 맞아 '3-1' '3-2' 가 배치되지 않아 클릭할 수 없었다.
         # 라벨을 위로 올리고 체크박스는 FlowFrame 에 담아 폭에 맞춰 줄을 나눈다.
-        yrow = ctk.CTkFrame(c, fg_color="transparent"); yrow.pack(fill="x", padx=16, pady=(0, 2))
-        ctk.CTkLabel(yrow, text="미이수 학기 (체크하면 계산에서 제외)", font=(FONT, 11),
+        yrow = Plain(c); yrow.pack(fill="x", padx=16, pady=(0, 2))
+        Label(yrow, text="미이수 학기", font=(FONT, 11),
                      text_color=C["muted"], anchor="w").pack(fill="x")
         sem_row = FlowFrame(yrow, gap_x=2, gap_y=2)
         sem_row.pack(fill="x", pady=(2, 0))
@@ -718,89 +814,80 @@ class Lite(ctk.CTk):
             v = ctk.BooleanVar(value=not self.sem_active.get(s, True))
             self.sem_off_vars[s] = v
             sem_row.add(ctk.CTkCheckBox(sem_row, text=s, variable=v, font=(FONT, 11),
-                width=62, checkbox_width=16, checkbox_height=16, fg_color=C["orange"],
+                width=62, checkbox_width=16, checkbox_height=16, border_width=2,
                 command=self._on_sem_active))
-        frow = ctk.CTkFrame(c, fg_color="transparent"); frow.pack(fill="x", padx=16, pady=(2, 0))
+        #  내신 등급 체계는 내신 교육과정이 정한다(2015=9, 2022=5).
         self.five_var = ctk.BooleanVar(value=False)
-        ctk.CTkCheckBox(frow, text="5등급제 성적 (9등급으로 자동 환산)", variable=self.five_var,
-            font=(FONT, 11), checkbox_width=18, checkbox_height=18, fg_color=C["accent"],
-            command=self._on_five_scale).pack(side="left")
-        self.five_note = ctk.CTkLabel(c, text="", font=(FONT, 10), text_color=C["orange"],
-                                      wraplength=300, justify="left")
-        self.five_note.pack(anchor="w", padx=16, pady=(0, 0))
-        grid = ctk.CTkFrame(c, fg_color="transparent"); grid.pack(fill="x", padx=16, pady=(8, 4))
-        h_row = ctk.CTkFrame(grid, fg_color="transparent"); h_row.pack(fill="x", pady=(0,4))
-        ctk.CTkLabel(h_row, text="과목", width=64, font=(FONT, 11), text_color=C["muted"]).pack(side="left")
-        ctk.CTkLabel(h_row, text="등급", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
-        ctk.CTkLabel(h_row, text="성취도", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
-        ctk.CTkLabel(h_row, text="원점수", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
-        ctk.CTkLabel(h_row, text="시수", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
+        grid = Plain(c); grid.pack(fill="x", padx=16, pady=(8, 4))
+        h_row = Plain(grid); h_row.pack(fill="x", pady=(0,4))
+        Label(h_row, text="과목", width=64, font=(FONT, 11), text_color=C["muted"]).pack(side="left")
+        Label(h_row, text="등급", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
+        Label(h_row, text="성취도", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
+        Label(h_row, text="원점수", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
+        Label(h_row, text="시수", width=48, font=(FONT, 11), text_color=C["muted"]).pack(side="left", padx=3)
 
         for subj in [s for s in self.subjects if s["fixed"]]:
             key = self._subj_key(subj)
-            row = ctk.CTkFrame(grid, fg_color="transparent"); row.pack(fill="x", pady=2)
-            ctk.CTkLabel(row, text=subj["name"], width=64, font=(FONT, 12), text_color=C["text"]).pack(side="left")
+            row = Plain(grid); row.pack(fill="x", pady=2)
+            Label(row, text=subj["name"], width=64, font=(FONT, 12), text_color=C["text"]).pack(side="left")
             eg = self._mini_entry(row, 48, ph="1~9"); eg.pack(side="left", padx=3); self.grade_entries[key] = eg
             ea = self._mini_entry(row, 48, ph="A/B/C"); ea.pack(side="left", padx=3); self.ach_entries[key] = ea
             er = self._mini_entry(row, 48, ph="0~100"); er.pack(side="left", padx=3); self.raw_entries[key] = er
             eu = self._mini_entry(row, 48, ph="단위"); eu.pack(side="left", padx=3); self.unit_entries[key] = eu
             for ex in [eg, ea, er, eu]: ex.bind("<KeyRelease>", lambda _=None: self._queue_recompute())
-        self.elec_frame = ctk.CTkFrame(c, fg_color="transparent")
+        self.elec_frame = Plain(c)
         self.elec_frame.pack(fill="x", padx=16, pady=(2, 4))
         self._rebuild_electives()
         #  등급을 어떻게 구했는지 알려 준다. '참고값' 이 많으면 성적표에
         #  있는 값을 더 넣으라는 뜻이다.
-        self.grade_src_note = ctk.CTkLabel(c, text="", font=(FONT, 10),
+        self.grade_src_note = Label(c, text="", font=(FONT, 10),
                                            wraplength=290, justify="left",
                                            text_color=C["muted"])
         self.grade_src_note.pack(anchor="w", padx=16, pady=(0, 2))
-        ctk.CTkLabel(c, text="기본 학년 비중 (대학 자체 기준이 우선 적용됨)", font=(FONT, 11),
+        Label(c, text="학년 비중 (대학 기준 우선)", font=(FONT, 11),
                      text_color=C["muted"]).pack(anchor="w", padx=16, pady=(6, 2))
-        wrow = ctk.CTkFrame(c, fg_color="transparent"); wrow.pack(fill="x", padx=16, pady=(0, 10))
+        wrow = Plain(c); wrow.pack(fill="x", padx=16, pady=(0, 10))
         for y in ["1", "2", "3"]:
-            ctk.CTkLabel(wrow, text=f"{y}학년", font=(FONT, 11),
+            Label(wrow, text=f"{y}학년", font=(FONT, 11),
                          text_color=C["muted"]).pack(side="left", padx=(0, 2))
             e = self._mini_entry(wrow, 40); e.insert(0, str(int(self.student["weights"][y])))
             e.pack(side="left", padx=(0, 10)); e.bind("<KeyRelease>", lambda _=None: self._on_weight())
             self.weight_entries[y] = e
-        self.weight_note = ctk.CTkLabel(c, text="", font=(FONT, 11), text_color=C["green"])
+        self.weight_note = Label(c, text="", font=(FONT, 11), text_color=C["green"])
         self.weight_note.pack(anchor="w", padx=16, pady=(0, 12))
         self._load_year_entries("1-1")
+        self._guide_slot("naesin", c, 390, pack=dict(fill="x", padx=16, pady=(0, 12)))
 
-
-        c = self._section(p, "📝", "수능(모의) 등급", C["purple"], "탐구는 선택과목별로 추가")
-        self.tamgu_note = ctk.CTkLabel(c, text="", font=(FONT, 11), text_color=C["orange"])
-        self.tamgu_note.pack(anchor="w", padx=16, pady=(0, 2))
-
-        grid = ctk.CTkFrame(c, fg_color="transparent"); grid.pack(fill="x", padx=16, pady=(2, 4))
+        c = self._section(p["수능"], "수능")
+        grid = Plain(c); grid.pack(fill="x", padx=16, pady=(2, 4))
         su = self.student["suneung"]
         for i, a in enumerate(["국어", "수학", "영어", "한국사"]):
             r, col = divmod(i, 2)
-            cell = ctk.CTkFrame(grid, fg_color="transparent")
+            cell = Plain(grid)
             cell.grid(row=r, column=col, sticky="ew", padx=4, pady=4)
             grid.grid_columnconfigure(col, weight=1)
-            ctk.CTkLabel(cell, text=a, width=48, font=(FONT, 12),
+            Label(cell, text=a, width=48, font=(FONT, 12),
                          text_color=C["text"]).pack(side="left")
             e = self._mini_entry(cell, 64); e.insert(0, str(su[a])); e.pack(side="left", padx=6)
             e.bind("<KeyRelease>", lambda _=None: self._queue_recompute()); self.suneung_entries[a] = e
-        mrow = ctk.CTkFrame(c, fg_color="transparent"); mrow.pack(fill="x", padx=16, pady=(2, 6))
-        ctk.CTkLabel(mrow, text="수학 선택", font=(FONT, 12), text_color=C["text"]).pack(side="left")
+        mrow = Plain(c); mrow.pack(fill="x", padx=16, pady=(2, 6))
+        Label(mrow, text="수학 선택", font=(FONT, 12), text_color=C["text"]).pack(side="left")
         self.math_var = ctk.StringVar(value="미적분")
         self.math_menu = ctk.CTkOptionMenu(mrow, values=["미적분", "기하", "확률과통계"], variable=self.math_var,
-            command=lambda _=None: self.recompute(), width=130, fg_color=C["card2"],
-            button_color=C["accent"], font=(FONT, 12))
+            command=lambda _=None: self.recompute(), width=130, font=(FONT, 12))
         self.math_menu.pack(side="right")
-        ctk.CTkLabel(c, text="탐구 (선택과목 · 이름/등급/백분위)", font=(FONT, 11),
+        Label(c, text="탐구 (선택과목 · 이름/등급/백분위)", font=(FONT, 11),
                      text_color=C["muted"]).pack(anchor="w", padx=16, pady=(4, 2))
-        self.tamgu_frame = ctk.CTkFrame(c, fg_color="transparent")
+        self.tamgu_frame = Plain(c)
         self.tamgu_frame.pack(fill="x", padx=16, pady=(0, 12))
         self._rebuild_tamgu()
+        self._guide_slot("suneung", c, 390, pack=dict(fill="x", padx=16, pady=(0, 12)))
 
-        c = self._section(p, "🎓", "정시 백분위 (선택)", C["green"], "탐구 백분위는 위 탐구칸에 입력")
-        bgrid = ctk.CTkFrame(c, fg_color="transparent"); bgrid.pack(fill="x", padx=16, pady=(2, 14))
+        c = self._section(p["수능"], "정시 백분위")
+        bgrid = Plain(c); bgrid.pack(fill="x", padx=16, pady=(2, 14))
         for a in ["국어", "수학"]:
-            cell = ctk.CTkFrame(bgrid, fg_color="transparent"); cell.pack(side="left", padx=8)
-            ctk.CTkLabel(cell, text=a, width=36, font=(FONT, 12),
+            cell = Plain(bgrid); cell.pack(side="left", padx=8)
+            Label(cell, text=a, width=36, font=(FONT, 12),
                          text_color=C["text"]).pack(side="left")
             e = self._mini_entry(cell, 66, "0~100"); e.pack(side="left", padx=4)
             e.bind("<KeyRelease>", lambda _=None: self._queue_recompute())
@@ -850,6 +937,10 @@ class Lite(ctk.CTk):
             "gye": self.gye_var.get(),
             "curr": self.curriculum_var.get(),
             "five": self.five_var.get(),
+            #  세 축 — 지원 학년도 · 졸업 여부 · 졸업 연도
+            "target": self.target_var.get(),
+            "grad": self.grad_var.get(),
+            "grad_year": self.grad_year_var.get(),
             "sem_active": getattr(self, "sem_active", {}),
             "year_active": getattr(self, "year_active", {}),
             #  self.student 는 dict 다. getattr 로 꺼내면 늘 {} 였고
@@ -876,9 +967,18 @@ class Lite(ctk.CTk):
             st = data.get(key)
             if not st: return
             self.gye_var.set(st.get("gye", "자연"))
-            self.curriculum_var.set(st.get("curr", "현행(2015)"))
-            self._on_curriculum_change(self.curriculum_var.get())
-            self.five_var.set(st.get("five", False))
+            #  예전 저장본: 5등급 체크를 켠 2015 개정 저장본은 사실상 2022
+            #  개정 학생이다. 예전 칸 이름('현행(2015)', '2027학년도',
+            #  '졸업생(N수)', '2027년 2월')도 앞 네 글자로 읽는다.
+            curr = "2022" if (st.get("five") or str(st.get("curr", "")).startswith("2022")) else "2015"
+            self.curriculum_var.set(curr)
+            tg = str(st.get("target") or "")[:4]
+            self.target_var.set(tg if tg.isdigit() else ("2028" if curr == "2022" else "2027"))
+            g = str(st.get("grad") or "")
+            self.grad_var.set("N수" if (g == "N수" or g.startswith("졸업생")) else "재학")
+            gy = str(st.get("grad_year") or "")[:4]
+            self.grad_year_var.set(gy + ".2" if gy.isdigit() else "")
+            self._on_curriculum_change(curr)
             if hasattr(self, "sem_active"):
                 if "sem_active" in st:
                     for s, active in st.get("sem_active", {}).items():
@@ -936,30 +1036,72 @@ class Lite(ctk.CTk):
         self.class_var.set(""); self.num_var.set(""); self.name_var.set("")
 
     def _on_curriculum_change(self, val):
-        #  2022 개정은 석차등급이 **5등급**이다. 체크를 따로 두면
-        #  학생이 교육과정만 고르고 잊는다 — 그러면 5등급 1등급
-        #  (상위 10%)을 9등급 1등급(상위 4%)으로 읽어 실제보다 좋게
-        #  본다. 위험한 쪽이라 함께 켜 준다(끄는 건 사용자 자유).
-        if val == "2022 개정":
-            v = getattr(self, "five_var", None)
-            if v is not None and not v.get():
-                v.set(True)
-                n = getattr(self, "five_note", None)
-                if n is not None:
-                    n.configure(text="2022 개정 교육과정은 석차등급이 "
-                                     "5등급이라 함께 켰습니다.")
-        if val == "2022 개정":
+        #  축 ① — 내신 등급 체계는 교육과정이 정한다(2022 개정 = 5등급)
+        self.five_var.set(val == "2022")
+        self._apply_axes()
+
+    def _axes(self):
+        """화면의 세 축 → engine.normalize_axes 결과 (target, graduate, grad_year, locked)."""
+        is22 = self.curriculum_var.get() == "2022"
+        try:
+            target = int(self.target_var.get()[:4])
+        except ValueError:
+            target = engine.TARGET_YEARS[0]
+        grad = self.grad_var.get() == "N수"
+        try:
+            gy = int(self.grad_year_var.get()[:4])
+        except ValueError:
+            gy = None
+        return (is22,) + engine.normalize_axes(is22, target, grad, gy)
+
+    def _apply_axes(self, recompute=True):
+        """세 축을 말이 되는 조합으로 맞추고 화면·수능 칸을 따라 바꾼다."""
+        is22, target, grad, gy, locked = self._axes()
+        self.target_var.set(str(target))
+        self.grad_var.set("N수" if grad else "재학")
+        self.grad_seg.configure(state="disabled" if locked else "normal")
+        if grad:
+            ch = [f"{y}.2" for y in engine.grad_year_choices(is22, target)]
+            self.grad_year_menu.configure(values=ch)
+            self.grad_year_var.set(f"{gy}.2")
+            self.grad_year_menu.pack(side="left")
+        else:
+            self.grad_year_var.set("")
+            self.grad_year_menu.pack_forget()
+        unified = target >= engine.UNIFIED_SUNEUNG_YEAR
+        self.axes_note.configure(text="  ·  ".join([
+            "5등급" if is22 else "9등급",
+            "통합수능" if unified else "선택형 수능",
+            f"N수 {gy}.2" if grad else "재학"]))
+        #  2028에는 9등급 졸업생 내신을 대학마다 따로 센다(Z점수 환산,
+        #  전용 배점표, 별도 선발). 그 기준은 2028 요강이 나와야 담는다.
+        self.axes_warn.configure(text="9등급 내신 대학별 환산" if (not is22 and unified) else "")
+        if hasattr(self, "math_menu"):
+            self._apply_suneung_system(target >= engine.UNIFIED_SUNEUNG_YEAR)
+        self._refresh_guide()
+        if recompute and hasattr(self, "math_menu"):
+            self.recompute()
+
+    def _apply_suneung_system(self, unified):
+        """축 ② — 수능 체제는 **지원 학년도**가 정한다(2015 N수생도 2028엔 통합수능)."""
+        names = sorted(t.get("name") for t in self.tamgu)
+        if unified:
             self.math_menu.configure(values=["공통(선택없음)"])
             self.math_var.set("공통(선택없음)")
-            self.tamgu_note.configure(text="* 2022 개정: 통합사회/통합과학 공통")
-            self.tamgu = [{"name": "통합사회", "g": "3", "pct": ""}, {"name": "통합과학", "g": "3", "pct": ""}]
+            #  이미 두 칸이면 점수를 지우지 않는다
+            if names != ["통합과학", "통합사회"]:
+                self.tamgu = [{"name": "통합사회", "g": "3", "pct": ""},
+                              {"name": "통합과학", "g": "3", "pct": ""}]
         else:
             self.math_menu.configure(values=["미적분", "기하", "확률과통계"])
             if self.math_var.get() not in ["미적분", "기하", "확률과통계"]:
                 self.math_var.set("미적분")
-            self.tamgu_note.configure(text="")
+            if any(n in ("통합사회", "통합과학") for n in names):
+                self.tamgu = [{"name": "탐구1", "g": "3", "pct": ""},
+                              {"name": "탐구2", "g": "4", "pct": ""}]
         self._rebuild_tamgu()
-        self.recompute()
+        #  다시 계산은 부른 쪽(_apply_axes)이 정한다 — 창을 짓는 중에는
+        #  아직 필터 막대가 없다
 
     def _rebuild_electives(self):
         #  이 학기에 안 보이는 과목의 입력칸은 **버려야 한다.** 안 버리면
@@ -973,14 +1115,14 @@ class Lite(ctk.CTk):
             w.destroy()
         yr = getattr(self, "active_semester", None) or "1-1"
         #  머리글 — 어느 칸이 무엇인지 한 번만 알려 준다
-        hdr = ctk.CTkFrame(self.elec_frame, fg_color="transparent")
+        hdr = Plain(self.elec_frame)
         hdr.pack(fill="x", pady=(0, 2))
-        ctk.CTkLabel(hdr, text="구분", width=40, font=(FONT, 10),
+        Label(hdr, text="구분", width=40, font=(FONT, 10),
                      text_color=C["muted"]).pack(side="left", padx=(8, 0))
         for t, w in (("등급", 44), ("성취도", 44), ("원점수", 44), ("시수", 44)):
-            ctk.CTkLabel(hdr, text=t, width=w, font=(FONT, 10),
+            Label(hdr, text=t, width=w, font=(FONT, 10),
                          text_color=C["muted"]).pack(side="left", padx=3)
-        ctk.CTkLabel(hdr, text="과목명", font=(FONT, 10),
+        Label(hdr, text="과목명", font=(FONT, 10),
                      text_color=C["muted"]).pack(side="left", padx=(6, 0))
 
         #  이 학기에 듣는 과목만 그린다
@@ -988,7 +1130,7 @@ class Lite(ctk.CTk):
             key = self._subj_key(subj)
             row = ctk.CTkFrame(self.elec_frame, fg_color=C["card2"], corner_radius=8)
             row.pack(fill="x", pady=2)
-            ctk.CTkLabel(row, text=subj.get("kind") or "일반", width=40,
+            Label(row, text=subj.get("kind") or "일반", width=40,
                          font=(FONT, 11), text_color=C["muted"]).pack(side="left",
                                                                       padx=(8, 0))
             eg = self._mini_entry(row, 44, ph="1~9"); eg.pack(side="left", padx=3)
@@ -1003,7 +1145,7 @@ class Lite(ctk.CTk):
                 ex.bind("<KeyRelease>", lambda _=None: self._queue_recompute())
 
             #  과목명은 **시수 옆**에 둔다. 빈 칸이면 무엇을 넣는지 보여준다.
-            ne = ctk.CTkEntry(row, width=112, fg_color=C["card"],
+            ne = Entry(row, width=112, fg_color=C["card"],
                               border_color=C["line"], font=(FONT, 12),
                               placeholder_text="과목명")
             nm = str(subj.get("name") or "")
@@ -1015,32 +1157,25 @@ class Lite(ctk.CTk):
                                                   self._queue_recompute()))
 
             ctk.CTkButton(row, text="✕", width=24, height=24, fg_color=C["card"],
-                          hover_color=C["red"], font=(FONT, 11),
+                          hover_color=C["line"], font=(FONT, 11),
                           text_color=C["muted"],
                           command=lambda s=subj: self._remove_subject(s)
                           ).pack(side="right", padx=6)
 
-        add = ctk.CTkFrame(self.elec_frame, fg_color="transparent")
+        add = Plain(self.elec_frame)
         add.pack(fill="x", pady=(4, 2))
         ctk.CTkButton(add, text="＋ 과목 추가", width=110, height=26,
-                      font=(FONT, 11), fg_color=C["card2"], hover_color=C["blue"],
+                      font=(FONT, 11), fg_color=C["card2"], hover_color=C["tint"],
                       command=self._add_subject).pack(side="left")
-        ctk.CTkLabel(add, text=f"  ({yr} 학기에만 추가됩니다)", font=(FONT, 10),
+        Label(add, text=f"  ({yr} 학기에만 추가됩니다)", font=(FONT, 10),
                      text_color=C["muted"]).pack(side="left")
         #  서랍은 320px 다. 성적표의 과목평균·표준편차·수강자수·
         #  성취도별 분포까지는 여기 안 들어간다 — 넓은 창에서 받는다.
-        sheet = ctk.CTkFrame(self.elec_frame, fg_color="transparent")
+        sheet = Plain(self.elec_frame)
         sheet.pack(fill="x", pady=(6, 2))
-        ctk.CTkButton(sheet, text="📋 성적표 그대로 입력", height=30,
-                      font=(FONT, 12), fg_color=C["purple"],
-                      hover_color=C["blue"],
+        ctk.CTkButton(sheet, text="성적표 그대로 입력", height=30,
+                      font=(FONT, 12), fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"],
                       command=self._open_sheet).pack(fill="x")
-        ctk.CTkLabel(sheet, wraplength=290, justify="left", font=(FONT, 10),
-                     text_color=C["muted"],
-                     text="과목평균·표준편차·수강자수·성취도별 분포까지 "
-                          "넣으면 진로선택 과목의 등급을 훨씬 정확하게 "
-                          "추정합니다. 표를 통째로 붙여넣을 수도 있습니다."
-                     ).pack(anchor="w", pady=(4, 0))
 
         self._load_year_entries(yr)
         
@@ -1049,7 +1184,7 @@ class Lite(ctk.CTk):
         try:
             gradesheet.open_sheet(self, C, FONT, SEMESTERS, engine)
         except Exception as e:
-            self._toast("⚠ 입력 창을 열지 못했습니다: %s" % e, ms=8000)
+            self._toast("입력 창을 열지 못했습니다: %s" % e, ms=8000)
             raise
 
     def _add_subject(self, kind=None):
@@ -1102,30 +1237,32 @@ class Lite(ctk.CTk):
         for w in self.tamgu_frame.winfo_children():
             w.destroy()
         self.tamgu_widgets = []
-        is_2022 = (getattr(self, "curriculum_var", None) and self.curriculum_var.get() == "2022 개정")
+        #  탐구 칸 이름을 고칠 수 있는가 — 수능 체제(지원 학년도)가 정한다
+        is_2022 = (getattr(self, "target_var", None) is not None
+                   and self._axes()[1] >= engine.UNIFIED_SUNEUNG_YEAR)
         for t in self.tamgu:
             row = ctk.CTkFrame(self.tamgu_frame, fg_color=C["card2"], corner_radius=8)
             row.pack(fill="x", pady=2)
-            ne = ctk.CTkEntry(row, width=100, fg_color=C["card"], border_color=C["line"],
+            ne = Entry(row, width=100, fg_color=C["card"], border_color=C["line"],
                               font=(FONT, 12)); ne.insert(0, t["name"])
             if is_2022: ne.configure(state="disabled")
             ne.pack(side="left", padx=(8, 4), pady=5)
             ne.bind("<KeyRelease>", lambda _=None, tt=t, w=ne: (tt.update(name=w.get()),
                                                                 self._queue_recompute()))
-            ctk.CTkLabel(row, text="등급", font=(FONT, 10), text_color=C["muted"]).pack(side="left")
+            Label(row, text="등급", font=(FONT, 10), text_color=C["muted"]).pack(side="left")
             ge = self._mini_entry(row, 40); ge.insert(0, t["g"]); ge.pack(side="left", padx=3)
             ge.bind("<KeyRelease>", lambda _=None: self._queue_recompute())
-            ctk.CTkLabel(row, text="백분위", font=(FONT, 10), text_color=C["muted"]).pack(side="left")
+            Label(row, text="백분위", font=(FONT, 10), text_color=C["muted"]).pack(side="left")
             pe = self._mini_entry(row, 48, "0~100"); pe.insert(0, t.get("pct", ""))
             pe.pack(side="left", padx=3); pe.bind("<KeyRelease>", lambda _=None: self._queue_recompute())
             self.tamgu_widgets.append((t, ne, ge, pe))
             if not is_2022:
                 ctk.CTkButton(row, text="✕", width=24, height=24, fg_color=C["card"],
-                    hover_color=C["red"], font=(FONT, 11), text_color=C["muted"],
+                    hover_color=C["line"], font=(FONT, 11), text_color=C["muted"],
                     command=lambda tt=t: self._remove_tamgu(tt)).pack(side="right", padx=6)
         if not is_2022:
             ctk.CTkButton(self.tamgu_frame, text="＋ 탐구 과목 추가", height=26, font=(FONT, 11),
-                fg_color=C["card2"], hover_color=C["purple"],
+                fg_color=C["card2"], hover_color=C["tint"],
                 command=self._add_tamgu).pack(fill="x", pady=(4, 0))
 
     def _save_tamgu(self):
@@ -1183,7 +1320,7 @@ class Lite(ctk.CTk):
         self._load_year_entries(self.active_semester)
         if hasattr(self, "semester_title"):
             ys, ss = self.active_semester.split("-")
-            self.semester_title.configure(text=f"▶ 현재 입력 중: {ys}학년 {ss}학기")
+            self.semester_title.configure(text=f"{ys}학년 {ss}학기")
         self._rebuild_electives()
 
     def _switch_semester(self, val):
@@ -1194,7 +1331,7 @@ class Lite(ctk.CTk):
         self._load_year_entries(self.active_semester)
         if hasattr(self, "semester_title"):
             ys, ss = self.active_semester.split("-")
-            self.semester_title.configure(text=f"▶ 현재 입력 중: {ys}학년 {ss}학기")
+            self.semester_title.configure(text=f"{ys}학년 {ss}학기")
         self._rebuild_electives()
 
     def _on_sem_active(self):
@@ -1204,15 +1341,6 @@ class Lite(ctk.CTk):
             self.year_active[y] = self.sem_active.get(f"{y}-1", True) or self.sem_active.get(f"{y}-2", True)
         self.recompute()
 
-    def _on_year_active(self):
-        self._on_sem_active()
-
-    def _on_five_scale(self):
-        on = self.five_var.get()
-        self.five_note.configure(
-            text=("⚠ 위 수치는 근사값입니다. 참고용으로만 활용하시고, 정확한 값을 "
-                  "원하면 다른 프로그램을 이용하세요.") if on else "")
-        self.recompute()
 
     def _apply_font_scale(self, delta):
         """실리 위주의 즉각적 폰트 조절 (렉 유발하는 set_widget_scaling 대신 초경량 Style 업데이트)."""
@@ -1220,15 +1348,57 @@ class Lite(ctk.CTk):
         self._do_font_scale()
 
     def _do_font_scale(self):
-        try:
-            f_size = max(9, int(11 * self.font_scale))
-            h_size = max(10, int(11 * self.font_scale))
-            r_height = max(24, int(30 * self.font_scale))
-            style = ttk.Style()
-            style.configure("J.Treeview", font=("Malgun Gothic", f_size), rowheight=r_height)
-            style.configure("J.Treeview.Heading", font=("Malgun Gothic", h_size, "bold"))
-        except Exception:
-            pass
+        #  글자는 픽셀로 준다 — 포인트로 주면 화면 배율이 두 번 곱해진다
+        s = self.font_scale * ctk.ScalingTracker.get_widget_scaling(self)
+        st = ttk.Style()
+        st.configure("J.Treeview", font=(FONT, -round(13 * s)), rowheight=round(36 * s))
+        st.configure("J.Treeview.Heading", font=(FONT, -round(12 * s)))
+        k = ctk.ScalingTracker.get_widget_scaling(self)
+        self._fit_columns()
+        self._scales = viz.ScaleCache(self, C, round(126 * k), round(24 * k))
+        for iid in self.tree.get_children():
+            r = self.results[int(iid)]
+            self.tree.item(iid, image=self._scales.get(r["_cmp"], r["band"]))
+
+    def _set_theme(self, mode=None, color=None):
+        """밝기·색을 바꾼다. 적던 값과 목록은 그대로 둔다."""
+        self.prefs = {"mode": mode or self.prefs["mode"],
+                      "color": color or self.prefs["color"]}
+        ctk.set_appearance_mode("light" if self.prefs["mode"] == "밝게" else "dark")
+        uikit.retheme(self, C, uikit.palette(**self.prefs))
+        self._style_table()
+        self._draw_chart()
+        uikit.save_prefs(PREFS, self.prefs)
+
+    def _open_colors(self):
+        win = self._top(); win.title("화면 색")
+        win.geometry("360x300"); win.configure(fg_color=C["card"])
+        win.resizable(False, False)
+        Label(win, text="밝기", font=(FONT, 12), text_color=C["muted"]
+              ).pack(anchor="w", padx=22, pady=(18, 4))
+        mode = Segment(win, ["밝게", "어둡게"], C, font=(FONT, 13), pad=26,
+                       command=lambda v: self._set_theme(mode=v))
+        mode.set(self.prefs["mode"]); mode.pack(anchor="w", padx=22)
+        Label(win, text="색", font=(FONT, 12), text_color=C["muted"]
+              ).pack(anchor="w", padx=22, pady=(16, 4))
+        grid = Plain(win); grid.pack(anchor="w", padx=18)
+        s = ctk.ScalingTracker.get_widget_scaling(self)
+        for i, (nm, col) in enumerate(uikit.PRESETS):
+            #  견본은 화면 색이 바뀌어도 제 색이어야 한다 — 그래서 그냥 tk 로 그린다
+            b = tk.Label(grid, text=nm, bg=col, fg="#ffffff", cursor="hand2",
+                         font=uikit.px_font((FONT, 12), s), width=7, pady=round(7 * s))
+            b.grid(row=i // 4, column=i % 4, padx=round(4 * s), pady=round(4 * s))
+            b.bind("<Button-1>", lambda _e, c=col: self._set_theme(color=c))
+
+        def pick():
+            from tkinter import colorchooser
+            c = colorchooser.askcolor(self.prefs["color"], parent=win, title="색 고르기")[1]
+            if c:
+                self._set_theme(color=c)
+        ctk.CTkButton(win, text="직접 고르기", height=34, font=(FONT, 12), command=pick,
+                      fg_color=C["card2"], hover_color=C["line"], text_color=C["text"]
+                      ).pack(fill="x", padx=22, pady=(14, 0))
+        return win
 
     def _queue_recompute(self, ms=150):
         """키 입력 시 연속 재계산 렉 방지 디바운싱."""
@@ -1255,7 +1425,7 @@ class Lite(ctk.CTk):
                     self.weight_entries[y].insert(0, str(int(float(w.get(y, 1)))))
                 w_str = " ".join(f"{y}학년:{int(float(w.get(y, 1)))}%" for y in ["1", "2", "3"])
                 self.weight_note.configure(
-                    text=f"✓ '{uv}' 반영비율 자동적용: {w_str}", text_color=C["green"])
+                    text=f"{uv} 비중 {w_str}", text_color=C["green"])
             else:
                 self.weight_note.configure(text="학년비중 정보 미검출 — 수동 입력",
                                            text_color=C["muted"])
@@ -1265,136 +1435,336 @@ class Lite(ctk.CTk):
 
     # ---------- 스탯/차트/필터/표 ----------
     def _build_stats(self, p):
-        self.stats = ctk.CTkFrame(p, fg_color="transparent")
-        self.stats.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        for i in range(3):
-            self.stats.grid_columnconfigure(i, weight=1)
-        self.stat_labels = {}
-        for i, (k, col) in enumerate([("대학", C["blue"]), ("모집단위", C["purple"]),
-                                      ("지원가능", C["green"])]):
-            card = self._card(self.stats); card.grid(row=0, column=i, sticky="ew", padx=6)
-            ctk.CTkLabel(card, text=k, font=("Malgun Gothic", 12), text_color=C["muted"]
-                         ).pack(anchor="w", padx=16, pady=(12, 0))
-            v = ctk.CTkLabel(card, text="-", font=("Malgun Gothic", 24, "bold"), text_color=col)
-            v.pack(anchor="w", padx=16, pady=(0, 12)); self.stat_labels[k] = v
+        """맨 위 — 내 성적, 작년 컷 가운데 내 자리, 판정 분포."""
+        self.hero = viz.Chart(p, C, self._paint_hero, height=146)
+        self.hero.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        self.charts = Plain(p)
+        self.charts.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        for i in (0, 1):
+            self.charts.grid_columnconfigure(i, weight=1, uniform="c")
 
-    def _build_chart(self, p):
-        card = self._card(p); card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-        ctk.CTkLabel(card, text="합격 가능성 밴드 분포", font=("Malgun Gothic", 13, "bold"),
-                     text_color=C["muted"]).pack(anchor="w", padx=18, pady=(12, 2))
-        self.canvas = tk.Canvas(card, height=150, bg=C["card"], highlightthickness=0)
-        self.canvas.pack(fill="x", padx=16, pady=(0, 12))
+        def box(col, title, draw, height):
+            card = self._card(self.charts)
+            card.grid(row=0, column=col, sticky="nsew", padx=(0, 5) if col == 0 else (5, 0))
+            self._title(card, title, 13).pack(anchor="w", padx=18, pady=(10, 4))
+            cv = viz.Chart(card, C, draw, height=height)
+            cv.pack(fill="x", padx=18, pady=(0, 14))
+            return cv
+        self.cut_chart = box(0, "작년 내신컷과 내 위치", self._paint_cuts, 112)
+        self.band_chart = box(1, "합격 가능성", self._paint_bands, 112)
+        #  지원 학년도보다 자료 학년도가 이르면 먼저 알린다 — 2028 지원자가
+        #  2027 요강 판정을 2028 기준으로 믿지 않도록
+        self.gap_note = Label(p, text="", font=(FONT, 12), text_color=C["orange"])
+        self._short = False
+        self.bind("<Configure>", self._on_window, add="+")
+
+    def _on_window(self, e):
+        """낮은 창에서는 그래프 줄을 접어 목록 자리를 남긴다."""
+        if e.widget is not self:
+            return
+        short = e.height < 780 * ctk.ScalingTracker.get_widget_scaling(self)
+        if short != self._short:
+            self._short = short
+            if short:
+                self.charts.grid_remove()
+            else:
+                self.charts.grid()
+
+    def _paint_hero(self, cv):
+        st = self._st
+        _cut, own, sys_ = engine.naesin_avg_on_cut(st)
+        subs = [(k, v["grade"]) for k, v in (st.get("naesin") or {}).items()
+                if isinstance(v.get("grade"), (int, float))]
+        subs.sort(key=lambda x: FIXED_SUBS.index(x[0]) if x[0] in FIXED_SUBS else 9)
+        rows = self._before_band
+        viz.hero(cv, {
+            "naesin": own, "sys": sys_, "pct": engine._student_pct_avg(st),
+            "subs": subs, "trend": self._semester_avgs(), "univs": len(self.univs),
+            "ok": sum(1 for r in rows if r["_verdict"] == "지원가능"),
+            "total": len(rows) if self._calc_rows is not None else None})
+
+    def _semester_avgs(self):
+        """학기별 내신 평균(시수 가중, 한국사 제외). 흐름을 그리기 위한 것이다.
+
+        판정에 쓰는 평균에는 학년 비중이 들어가므로 이 값들의 평균과 다르다.
+        """
+        out = []
+        for sem in SEMESTERS:
+            num = den = 0.0
+            for subj in self.subjects if self.sem_active.get(sem, True) else ():
+                if subj.get("name") == "한국사":
+                    continue
+                g, _why = engine.subject_grade(gradesheet.subject_record(subj, sem),
+                                               scale=5 if self.five_var.get() else 9)
+                if g is None:
+                    continue
+                try:
+                    u = float((subj.get("unit") or {}).get(sem) or 1)
+                except ValueError:
+                    u = 1.0
+                num += g * u; den += u
+            out.append(num / den if den else None)
+        return out
+
+    def _paint_cuts(self, cv):
+        my = engine.naesin_avg_on_cut(self._st)[0]
+        bins, inside, total = [0] * 16, 0, 0
+        for r in self._before_band:
+            c = r.get("ipgyeol_naesin")
+            if r.get("category") in engine.SKILL_CATEGORIES or \
+                    not isinstance(c, (int, float)) or not 1 <= c <= 9:
+                continue
+            bins[min(15, int((c - 1) / .5))] += 1
+            total += 1
+            inside += my is not None and c >= my
+        viz.histogram(cv, bins, my, inside, total)
+
+    def _paint_bands(self, cv):
+        cnt = {}
+        for r in self._before_band:
+            cnt[r["band"]] = cnt.get(r["band"], 0) + 1
+        viz.band_bar(cv, cnt, BAND_ORDER, self.band_pick, self._pick_band)
+
+    def _pick_band(self, band):
+        self.band_pick = None if band == self.band_pick else band
+        if self._calc_rows is not None:
+            self._show_rows()
 
     def _draw_chart(self):
-        cv = self.canvas; cv.delete("all")
-        W = cv.winfo_width()
-        if W < 100:
-            W = 800
-        cnt = {}
-        for r in self.results:
-            cnt[r["band"]] = cnt.get(r["band"], 0) + 1
-        order = [b for b in BAND_ORDER if b in cnt]
-        if not order:
-            return
-        mx = max(cnt[b] for b in order)
-        y, bh, gap = 6, 20, 8
-        for b in order:
-            w = int((W - 120) * cnt[b] / mx) if mx else 0
-            cv.create_text(56, y + bh / 2, text=b, fill=C["muted"], anchor="e",
-                           font=("Malgun Gothic", 10))
-            cv.create_rectangle(64, y, 64 + w, y + bh, fill=BAND_COLOR.get(b, C["gray"]),
-                                outline="")
-            cv.create_text(64 + w + 8, y + bh / 2, text=str(cnt[b]), fill=C["text"],
-                           anchor="w", font=("Malgun Gothic", 10))
-            y += bh + gap
-        cv.configure(height=y + 4)
+        for cv in (self.hero, self.cut_chart, self.band_chart):
+            cv.redraw()
 
-    def _build_filters(self, p):
-        bar = self._card(p); bar.grid(row=2, column=0, sticky="ew", pady=(0, 10))
-        top = ctk.CTkFrame(bar, fg_color="transparent"); top.pack(fill="x", padx=14, pady=(12, 0))
-        years = sorted({u.get("year") for u in self.univs.values() if u.get("year")}, reverse=True)
-        yv = ["전체"] + [f"{y}학년도" for y in years]
-        self.year_var = ctk.StringVar(value=(yv[1] if len(yv) > 1 else "전체"))
-        ctk.CTkLabel(top, text="학년도", font=("Malgun Gothic", 12),
-                     text_color=C["muted"]).pack(side="left", padx=(0, 6))
-        self.year_filter_seg = ctk.CTkSegmentedButton(top, values=yv, variable=self.year_var,
-            command=lambda _=None: self.recompute(), selected_color=C["purple"],
-            fg_color=C["card2"], font=("Malgun Gothic", 12))
-        self.year_filter_seg.pack(side="left")
-        self.adm_var = ctk.StringVar(value="전체")
-        ctk.CTkLabel(top, text="구분", font=("Malgun Gothic", 12),
-                     text_color=C["muted"]).pack(side="left", padx=(16, 6))
-        ctk.CTkSegmentedButton(top, values=["전체", "수시", "정시"], variable=self.adm_var,
-            command=lambda _=None: self.recompute(), selected_color=C["green"],
-            fg_color=C["card2"], font=("Malgun Gothic", 12)).pack(side="left")
-        inner = ctk.CTkFrame(bar, fg_color="transparent"); inner.pack(fill="x", padx=14, pady=12)
-        names = ["전체 대학"] + sorted(u["name"] for u in self.univs.values())
+    def _build_filters(self, bar):
+
+        def line(pady):
+            r = Plain(bar); r.pack(fill="x", padx=14, pady=pady)
+            return r
+
+        def name(r, text, left=0):
+            Label(r, text=text, font=(FONT, 11), text_color=C["muted"]
+                  ).pack(side="left", padx=(left, 6))
+
+        def redo(_=None):
+            self.recompute()
+        r = line((10, 4))
         self.univ_var = ctk.StringVar(value="전체 대학")
-        self.univ_menu = ctk.CTkOptionMenu(inner, values=names, variable=self.univ_var,
-            command=self._on_univ_change, width=190, fg_color=C["card2"],
-            button_color=C["blue"], font=("Malgun Gothic", 13))
+        self.univ_menu = ctk.CTkOptionMenu(r, values=["전체 대학"], variable=self.univ_var,
+            command=self._on_univ_change, width=180, font=(FONT, 12))
         self.univ_menu.pack(side="left")
-        self.cat_var = ctk.StringVar(value="전체")
-        ctk.CTkSegmentedButton(inner, values=["전체", "교과", "종합", "논술", "실기"],
-            variable=self.cat_var, command=lambda _=None: self.recompute(),
-            selected_color=C["blue"], fg_color=C["card2"],
-            font=("Malgun Gothic", 12)).pack(side="left", padx=10)
-        self.search = ctk.CTkEntry(inner, placeholder_text="학과 검색", width=160,
-            fg_color=C["card2"], border_color=C["line"], font=("Malgun Gothic", 13))
-        self.search.pack(side="left"); self.search.bind("<KeyRelease>", lambda _=None: self._queue_recompute(120))
-        self.only_ok = ctk.CTkCheckBox(inner, text="가능만", font=("Malgun Gothic", 12),
-            command=self.recompute, fg_color=C["blue"]); self.only_ok.pack(side="right")
+        self.search = Entry(r, placeholder_text="학과 검색", width=150, font=(FONT, 12))
+        self.search.pack(side="left", padx=10)
+        self.search.bind("<KeyRelease>", lambda _=None: self._queue_recompute(120))
+        self.only_ok = ctk.CTkCheckBox(r, text="가능만", font=(FONT, 12), width=70,
+            checkbox_width=18, checkbox_height=18, border_width=2, command=self.recompute)
+        self.only_ok.pack(side="left", padx=(4, 8))
         #  기회균형·고른기회·특수교육·재직자 전형은 해당하는 학생이
         #  소수인데 목록을 채운다. 기본으로 접고, 필요한 학생이 펴 본다.
         #  (자료에서 빼면 그 전형으로만 뽑는 학과가 사라진다)
-        self.show_narrow = ctk.CTkCheckBox(inner, text="특별전형 포함",
-            font=("Malgun Gothic", 12), command=self.recompute,
-            fg_color=C["purple"])
-        self.show_narrow.pack(side="right", padx=(0, 10))
+        self.show_narrow = ctk.CTkCheckBox(r, text="특별전형 포함", font=(FONT, 12),
+            checkbox_width=18, checkbox_height=18, border_width=2, command=self.recompute)
+        self.show_narrow.pack(side="left")
+        r = line((4, 6))
+        self.cat_var = ctk.StringVar(value="전체")
+        name(r, "유형")
+        Segment(r, ["전체", "교과", "종합", "논술", "실기"], C, variable=self.cat_var,
+                command=redo, pad=7).pack(side="left")
+        self.adm_var = ctk.StringVar(value="전체")
+        name(r, "구분", 12)
+        Segment(r, ["전체", "수시", "정시"], C, variable=self.adm_var,
+                command=redo, pad=7).pack(side="left")
+        self.year_var = ctk.StringVar(value="전체")
+        name(r, "학년도", 12)
+        self.year_filter_seg = Segment(r, ["전체"], C, variable=self.year_var,
+                                       command=redo, pad=7)
+        self.year_filter_seg.pack(side="left")
 
     def _build_table(self, p):
-        card = self._card(p); card.grid(row=3, column=0, sticky="nsew")
-        card.grid_rowconfigure(0, weight=1); card.grid_columnconfigure(0, weight=1)
-        style = ttk.Style(); style.theme_use("clam")
-        style.configure("J.Treeview", background=C["card"], fieldbackground=C["card"],
-                        foreground=C["text"], rowheight=30, borderwidth=0, font=("Malgun Gothic", 11))
-        style.configure("J.Treeview.Heading", background=C["card2"], foreground=C["muted"],
-                        borderwidth=0, font=("Malgun Gothic", 11, "bold"))
-        style.map("J.Treeview", background=[("selected", C["blue"])], foreground=[("selected", "#fff")])
-        cols = ("대학", "학과", "유형", "밴드", "판정", "정원", "출처")
-        self.tree = ttk.Treeview(card, columns=cols, show="headings", style="J.Treeview")
-        widths = {"대학": 110, "학과": 220, "유형": 60, "밴드": 70, "판정": 100, "정원": 55, "출처": 70}
+        card = self._card(p); card.grid(row=4, column=0, sticky="nsew")
+        card.grid_rowconfigure(1, weight=1); card.grid_columnconfigure(0, weight=1)
+        top = Plain(card); top.grid(row=0, column=0, columnspan=2, sticky="ew",
+                                    padx=6, pady=(4, 0))
+        self._build_filters(top)
+        cols = ("대학", "학과", "유형", "컷", "나와 차이", "판정", "지원", "정원", "출처")
+        self.tree = ttk.Treeview(card, columns=cols, show="tree headings",
+                                 style="J.Treeview")
+        #  첫 칸 — 나와 컷을 한 자에 놓은 눈금(viz.ScaleCache)
+        self.tree.heading("#0", text="내 위치")
         for cn in cols:
-            self.tree.heading(cn, text=cn)
-            self.tree.column(cn, width=widths[cn], anchor=("center" if cn in
-                             ("유형", "밴드", "판정", "정원", "출처") else "w"))
-        for b, col in BAND_COLOR.items():
-            self.tree.tag_configure(b, foreground=col)
-        vs = ttk.Scrollbar(card, orient="vertical", command=self.tree.yview)
+            left = cn in ("대학", "학과")
+            self.tree.heading(cn, text=cn, anchor="w" if left else "center")
+            self.tree.column(cn, stretch=left, anchor="w" if left else "center")
+        self._tree_w = 0
+        self.tree.bind("<Configure>", self._on_tree_size)
+        vs = ctk.CTkScrollbar(card, command=self.tree.yview, fg_color=C["card"])
         self.tree.configure(yscrollcommand=vs.set)
-        self.tree.grid(row=0, column=0, sticky="nsew", padx=(10, 0), pady=10)
-        vs.grid(row=0, column=1, sticky="ns", pady=10)
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=(14, 0), pady=(2, 12))
+        vs.grid(row=1, column=1, sticky="ns", padx=(2, 8), pady=(2, 12))
         self.tree.bind("<Button-1>", self._on_click_cell)
         self.tree.bind("<Double-1>", self._on_double)
         self.tree.bind("<Return>", self._on_key_select)
         self.tree.bind("<space>", self._on_key_select)
+        self._style_table()
 
-        # 학과 특수기호 범례 안내 바
-        legend = ctk.CTkFrame(card, fg_color="transparent")
-        legend.grid(row=1, column=0, columnspan=2, sticky="ew", padx=14, pady=(0, 6))
-        ctk.CTkLabel(legend, text="💡 학과명 기호(*, ★, † 등): 각 대학 모집요강 표의 세부 각주(Footnote) 표시입니다. [출처 열 클릭] 시 요강 원문 각주를 바로 확인할 수 있습니다.",
-                     font=("Malgun Gothic", 11), text_color=C["muted"]).pack(side="left")
+    #  칸 폭(가장 좁을 때). '대학' '학과' 는 남는 자리를 나눠 갖는다.
+    COLS = {"대학": 80, "학과": 104, "유형": 42, "컷": 68, "나와 차이": 74,
+            "판정": 60, "지원": 76, "정원": 40, "출처": 44}
+
+    def _on_tree_size(self, e):
+        if abs(e.width - self._tree_w) > 2:
+            self._tree_w = e.width
+            self._fit_columns()
+
+    def _fit_columns(self):
+        """좁은 창이나 큰 글자에서는 덜 급한 칸부터 접는다.
+
+        그냥 두면 오른쪽 칸이 창 밖으로 밀려 '지원가능' 이 안 보인다.
+        접은 값은 상세 창에 다 있다.
+        """
+        k = ctk.ScalingTracker.get_widget_scaling(self)
+        need = {c: round(w * k * self.font_scale) for c, w in self.COLS.items()}
+        first, show = round(148 * k), list(self.COLS)
+        self.tree.column("#0", width=first, minwidth=first, stretch=False, anchor="center")
+        for c in ("정원", "출처", "컷", "유형", "판정"):
+            if self._tree_w < 20 or first + sum(need[x] for x in show) <= self._tree_w:
+                break
+            show.remove(c)
+        self.tree.configure(displaycolumns=show)
+        spare = max(0, self._tree_w - first - sum(need[x] for x in show))
+        for c in show:
+            more = {"대학": .4, "학과": .6}.get(c, 0)
+            self.tree.column(c, width=round(need[c] + spare * more), minwidth=need[c])
+
+    def _col_name(self, event):
+        """누른 자리의 칸 이름. 접힌 칸이 있으면 '#9' 같은 번호는 밀린다."""
+        c = self.tree.identify_column(event.x)
+        return self.tree.column(c, "id") if c not in ("", "#0") else ""
+
+    def _style_table(self):
+        st = ttk.Style(); st.theme_use("clam")
+        st.layout("J.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # 테두리 없이
+        st.configure("J.Treeview", background=C["card"], fieldbackground=C["card"],
+                     foreground=C["text"], borderwidth=0)
+        st.configure("J.Treeview.Heading", background=C["card2"], foreground=C["muted"],
+                     borderwidth=0, relief="flat", padding=(4, 6))
+        st.map("J.Treeview.Heading", background=[("active", C["line"])])
+        st.map("J.Treeview", background=[("selected", C["tint"])],
+               foreground=[("selected", C["tint_on"])])
+        #  판정은 첫 칸의 눈금이 색으로 보인다. 글자까지 칠하면 표가 온통
+        #  한 색이 된다 — 갈 수 없거나 판정하지 않은 줄만 흐리게 한다.
+        for b in BAND_ORDER:
+            self.tree.tag_configure(b, foreground=C[
+                "muted" if b in ("판정보류", "지원불가") else "text"])
+        self._do_font_scale()
+
+    # ---------- 2028 입시 안내 카드 ----------
+    def _guide_slot(self, name, parent, width, pack=None, grid=None):
+        """안내 카드가 들어갈 자리. 보일 카드가 없으면 자리도 없다."""
+        holder = Plain(parent)
+        show = ((lambda: holder.pack(**pack)) if pack
+                else (lambda: holder.grid(**grid)))
+        hide = holder.pack_forget if pack else holder.grid_forget
+        self.guide_slots[name] = [holder, None, show, hide, width]
+
+    def _guide_who(self):
+        is22, target = self._axes()[:2]
+        return ("2022 개정" if is22 else "현행(2015)"), target
+
+    def _refresh_guide(self):
+        who = self._guide_who()
+        for name, slot in self.guide_slots.items():
+            holder, shown, show, hide, width = slot
+            card = guidecards.for_slot(self.guide, name, *who, dismissed=self.guide_off)
+            if name == "result" and not self.results:
+                card = None
+            #  같은 카드면 그대로 둔다 — 성적을 칠 때마다 다시 지으면
+            #  펼쳐 둔 것이 접힌다
+            if shown == (card and (self.guide["version"], card["id"])):
+                continue
+            for w in holder.winfo_children():
+                w.destroy()
+            slot[1] = card and (self.guide["version"], card["id"])
+            if card:
+                i = card["id"]
+                #  판정 화면에서는 펴지 않고 창으로 연다 — 작은 창에서 펴면
+                #  학과 표가 밀려 사라진다
+                GuideCard(holder, card, width,
+                          on_dismiss=lambda i=i: self._dismiss_guide(i),
+                          on_open=((lambda i=i: self._open_guide(i))
+                                   if name == "result" else None)).pack(fill="x")
+                show()
+            else:
+                hide()
+
+    def _dismiss_guide(self, card_id):
+        self.guide_off.add(card_id)
+        guidecards.save_dismissed(GUIDE_OFF, self.guide_off)
+        self._refresh_guide()
+
+    def _fetch_guide(self):
+        """새 안내 글 받기. 없거나 깨졌으면 지금 것을 그대로 쓴다."""
+        url = self.cfg.get("update_url", "").rstrip("/")
+        if not url:
+            return
+
+        def work():
+            try:
+                os.makedirs(PUBLISHED, exist_ok=True)
+                if guidecards.store_if_newer(GUIDE, http_get(f"{url}/guide_cards.json")):
+                    self.after(0, self._reload_guide)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_guide_btn(self):
+        if not self.guide["cards"]:
+            self.guide_btn.pack_forget()
+        elif not self.guide_btn.winfo_manager():
+            self.guide_btn.pack(side="right", padx=(6, 0), before=self.data_btn)
+
+    def _reload_guide(self):
+        self.guide = guidecards.load(GUIDE)
+        self._show_guide_btn()
+        self._refresh_guide()
+
+    def _open_guide(self, focus=None):
+        """모아보기. focus 는 펼쳐 둘 카드 — 판정 화면에서 눌러 들어온 것."""
+        win = self._top(); win.title("2028 입시 안내")
+        win.geometry("560x620"); win.resizable(False, False); win.configure(fg_color=C["bg"])
+        only = ctk.StringVar(value="전체")
+        Segment(win, ["전체", *guidecards.STATUSES], C, variable=only,
+            command=lambda _=None: draw(), font=(FONT, 12)).pack(anchor="w", padx=16, pady=(16, 8))
+        box = ctk.CTkScrollableFrame(win, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=(0, 12))
+
+        def draw():
+            for w in box.winfo_children():
+                w.destroy()
+            cards = [c for c in guidecards.list_for(self.guide, *self._guide_who())
+                     if only.get() in ("전체", c["status"])]
+            for c in cards:
+                here = c["id"] == focus
+                g = GuideCard(box, c, 500, on_dismiss=(lambda i=c["id"]: (
+                    win.destroy(), self._dismiss_guide(i))) if here else None)
+                g.pack(fill="x", padx=4, pady=(0, 8))
+                if here:
+                    g.toggle()
+            if not cards:
+                Label(box, text="지금 볼 안내가 없습니다", font=(FONT, 13),
+                             text_color=C["muted"]).pack(pady=40)
+        draw()
+        return win
 
     # ---------- 로직 ----------
     def _collect_student(self):
         self._save_year_entries(self.active_semester)
         self._save_tamgu()
-        #  5등급제 토글 하나가 '2022 개정 교육과정' 을 뜻한다. 내신이
-        #  5등급인 학생은 수능도 2028 통합형 체제다 — 두 가지가 같은
-        #  학년에서 함께 바뀌므로 토글을 둘로 나눌 이유가 없다.
-        _is22 = bool(self.five_var.get())
-        st = {"gyeyeol": self.gye_var.get(),
-              "grade_system": 5 if _is22 else 9}
+        #  세 축 — 내신 체계(교육과정) · 지원 학년도(수능 체제) · 졸업 여부.
+        #  예전에는 5등급 토글 하나가 수능 체제까지 정했는데, 2015 이수
+        #  N수생은 9등급 내신으로 2028 통합수능을 친다.
+        _is22, _target, _grad, _gy, _ = self._axes()
+        _unified = _target >= engine.UNIFIED_SUNEUNG_YEAR
+        st = {"gyeyeol": self.gye_var.get()}
+        st.update(engine.axes_payload(_is22, _target, _grad, _gy))
         w = self.student["weights"]
         yrs = ["1", "2", "3"]
         tw = sum(w[y] for y in yrs) or 1
@@ -1484,7 +1854,8 @@ class Lite(ctk.CTk):
                         rcnt += 1
                     except ValueError:
                         pass
-                #  w 는 학년 비중이다 — 여기서 덮어쓰면 아래 w[y] 에서 죽는다.
+                #  여기서 w 를 쓰면 안 된다 — 학년 비중 w 를 덮어써서,
+                #  등급을 한 칸만 넣어도 아래 w[y] 에서 죽었다.
                 for _w in (why1, why2):
                     if _w:
                         grade_sources[_w] = grade_sources.get(_w, 0) + 1
@@ -1543,8 +1914,14 @@ class Lite(ctk.CTk):
         su["수학선택"] = self.math_var.get()
         #  2028학년도 수능은 선택과목이 없다 — 엔진이 이 값으로
         #  '미적분·기하 응시자' 조건을 적용할지 가린다.
-        if _is22:
+        if _unified:
             su["suneung_system"] = 2022
+            #  통합사회·통합과학을 이름으로도 보낸다 — 2028 요강은
+            #  '통합과학만', '사회·과학을 각각 한 영역' 처럼 가려 쓴다
+            for t in self.tamgu:
+                if t.get("name") in ("통합사회", "통합과학"):
+                    try: su[t["name"]] = int(float(t["g"]))
+                    except (ValueError, TypeError): pass
         st["suneung"] = su
         def _f(v):
             try: return float(v) if str(v).strip() else None
@@ -1570,7 +1947,7 @@ class Lite(ctk.CTk):
         parts = ["%s %d" % (w, src[k]) for k, w in words if src.get(k)]
         txt = "등급 산출 — " + " · ".join(parts)
         if src.get("fixed"):
-            txt += ("\n⚠ 참고값 %d칸은 성취도만 보고 잡은 값입니다. "
+            txt += ("\n참고값 %d칸은 성취도만 보고 잡은 값입니다. "
                     "성적표 그대로 입력에서 A/B/C 비율이나 과목평균·"
                     "표준편차를 넣으면 정확해집니다." % src["fixed"])
             lb.configure(text=txt, text_color=C["orange"])
@@ -1578,27 +1955,71 @@ class Lite(ctk.CTk):
             lb.configure(text=txt, text_color=C["muted"])
 
     def recompute(self):
-        """다시 계산하고 표를 채운다.
+        """성적이 바뀌었으면 뒤에서 다시 계산하고, 거르기만 바뀌었으면 바로 보인다.
 
-        예외가 나면 **알린다.** Tk 는 콜백에서 터진 예외를 화면에 알리지
-        않아서, 필터를 눌러도 아무 일도 안 일어나는 것처럼 보인다.
+        전에는 검색어 한 글자에도 7천 줄을 처음부터 계산하면서 그동안
+        (1~2초) 창이 얼어 있었다.
         """
-        try:
-            self._recompute()
-        except Exception as e:
-            self._toast("⚠ 목록을 다시 계산하지 못했습니다: %s" % e, ms=8000)
-            raise
-
-    def _recompute(self):
         if not self.univs:
             return
         st = self._collect_student()
         self._show_grade_sources(st.get("grade_sources") or {})
+        self._st = st
+        #  유형 거르기는 다 계산한 뒤에 한다 — 단추를 누를 때마다 다시
+        #  계산하지 않도록
+        st["categories"] = []
+        key = json.dumps(st, ensure_ascii=False, sort_keys=True, default=str)
+        if key == self._calc_key and self._calc_univs is self.univs:
+            if self._calc_rows is not None:
+                self._show_rows()
+            return                                # 계산 중이면 끝나고 보인다
+        self._calc_key, self._calc_univs, self._calc_rows = key, self.univs, None
+        self._job += 1
+        self._busy("계산 중")
+        box = {}
+        threading.Thread(target=self._calc, daemon=True,
+                         args=(self._job, copy.deepcopy(st), self.univs, box)).start()
+        self._wait_calc(self._job, box)
+
+    def _busy(self, text):
+        self.busy_note.configure(text=text)
+
+    def _calc(self, job, st, univs, box):
+        """뒤에서 도는 계산. 화면은 건드리지 않는다. 새 일이 오면 그만둔다."""
+        try:
+            rows = []
+            for code in list(univs):
+                if job != self._job:
+                    return
+                rows += engine.run(st, univs=univs, codes=[code])
+            mine = engine.naesin_avg_on_cut(st)[0]
+            for r in rows:
+                r["_verdict"] = engine.summarize(r)
+                r["_cmp"] = engine.band_compare(r, st, mine)
+            box["rows"] = rows
+        except Exception as e:
+            box["err"] = e
+
+    def _wait_calc(self, job, box):
+        if job != self._job:
+            return
+        if "err" in box:
+            #  예외를 삼키지 않는다 — 안 그러면 눌러도 아무 일이 없어 보인다
+            self._busy("")
+            self._calc_key = None
+            self._toast("목록을 다시 계산하지 못했습니다: %s" % box["err"], ms=8000)
+            raise box["err"]
+        if "rows" not in box:
+            self.after(25, lambda: self._wait_calc(job, box))
+            return
+        self._calc_rows = box["rows"]
+        self._busy("")
+        self._show_rows()
+
+    def _show_rows(self):
+        """계산해 둔 줄에서 지금 거르기에 맞는 것만 보인다."""
+        res = self._calc_rows
         uv = self.univ_var.get()
-        code = ([c for c, u in self.univs.items() if u["name"] == uv]
-                if uv != "전체 대학" else None)
-        res = engine.run(st, univs=self.univs, codes=code)
-        #  코드로 못 찾는 경우(이름 표기가 어긋남)까지 대비해 이름으로 한 번 더
         if uv != "전체 대학":
             res = [r for r in res if r.get("univ") == uv]
         yr = self.year_var.get()
@@ -1610,42 +2031,59 @@ class Lite(ctk.CTk):
             res = [r for r in res if (r.get("admission_type") or "수시") == adm]
         cat = self.cat_var.get()
         if cat != "전체":
-            res = [r for r in res if cat in (r.get("category") or "")]
-        kw = self.search.get().strip()
+            res = [r for r in res if cat == (r.get("category") or "")]
+        kw = self.search.get().strip().lower()
         if kw:
-            res = [r for r in res if kw.lower() in (r["unit"] or "").lower()]
+            res = [r for r in res if kw in (r["unit"] or "").lower()]
         #  특별전형(기회균형·특수교육·재직자 등)은 기본으로 접는다
-        if not (getattr(self, "show_narrow", None)
-                and self.show_narrow.get()):
+        if not self.show_narrow.get():
             res = [r for r in res if not r.get("narrow")]
-        vlist = []
-        for r in res:
-            v = engine.summarize(r)
-            if self.only_ok.get() and v != "지원가능":
-                continue
-            r["_verdict"] = v; vlist.append(r)
+        if self.only_ok.get():
+            res = [r for r in res if r["_verdict"] == "지원가능"]
+        self._before_band = res
+        if self.band_pick:
+            res = [r for r in res if r["band"] == self.band_pick]
         bo = {b: i for i, b in enumerate(BAND_ORDER)}
-        vlist.sort(key=lambda r: (bo.get(r["band"], 9), r["univ"], r["unit"]))
-        self.results = vlist
+        self.results = sorted(res, key=lambda r: (bo.get(r["band"], 9), r["univ"], r["unit"]))
         self._fill_tree(); self._update_stats(); self._draw_chart()
+        self._refresh_guide()
+
 
     def _fill_tree(self):
+        """보이는 만큼 먼저 채우고 나머지는 틈틈이 잇는다."""
         self.tree.delete(*self.tree.get_children())
-        for i, r in enumerate(self.results):
-            src = f"p.{r.get('unit_page') or r.get('rule_page') or r.get('ipgyeol_page') or '-'}"
+        self.tree.yview_moveto(0)
+        self._fill += 1
+        self._fill_more(self._fill, 0, 120)
+
+    def _fill_more(self, turn, start, n):
+        if turn != self._fill:
+            return                                # 그새 목록이 바뀌었다
+        for i, r in enumerate(self.results[start:start + n], start):
+            pg = r.get("unit_page") or r.get("rule_page") or r.get("ipgyeol_page")
+            src = f"p.{pg}" if pg else "원문" if r.get("sources") else "–"
+            c = r["_cmp"]
             self.tree.insert("", "end", iid=str(i), tags=(r["band"],),
-                values=(r["univ"], r["unit"], r["category"], r["band"], r["_verdict"],
-                        r.get("count") or "-", src))
+                image=self._scales.get(c, r["band"]),
+                values=(r["univ"], r["unit"], r["category"],
+                        "–" if c is None else ("추정 " if c.estimated else "") + c.fmt(c.cut),
+                        viz.gap_text(c) or "–", r["band"], r["_verdict"],
+                        r.get("count") or "–", src))
+        if start + n < len(self.results):
+            self.after(8, lambda: self._fill_more(turn, start + n, 600))
 
     def _update_stats(self):
-        self.stat_labels["대학"].configure(text=str(len(self.univs)))
-        self.stat_labels["모집단위"].configure(text=str(len(self.results)))
-        self.stat_labels["지원가능"].configure(
-            text=str(sum(1 for r in self.results if r["_verdict"] == "지원가능")))
+        gap = engine.data_year_gap_notice(
+            self._axes()[1], [d.get("year") for d in self.univs.values()])
+        if gap:
+            self.gap_note.configure(text=gap)
+            self.gap_note.grid(row=2, column=0, sticky="w", padx=6, pady=(0, 6))
+        else:
+            self.gap_note.grid_forget()
 
     def _on_click_cell(self, event):
         # '출처' 열 단일클릭 시 원문 페이지 열기
-        col = self.tree.identify_column(event.x)
+        col = self._col_name(event)
         rowid = self.tree.identify_row(event.y)
         if not rowid:
             return
@@ -1653,7 +2091,7 @@ class Lite(ctk.CTk):
             idx = int(rowid)
             if 0 <= idx < len(self.results):
                 r = self.results[idx]
-                if col == "#7":
+                if col == "출처":
                     self.open_source(r)
         except Exception:
             pass
@@ -1663,7 +2101,7 @@ class Lite(ctk.CTk):
     #  잘못됐는지 화면에 알려야 고칠 수 있다.
     def _on_double(self, event):
         # 더블클릭 시 상세 정보 창 열기 (출처 열 제외)
-        col = self.tree.identify_column(event.x)
+        col = self._col_name(event)
         rowid = self.tree.identify_row(event.y)
         if not rowid:
             return
@@ -1671,12 +2109,12 @@ class Lite(ctk.CTk):
             idx = int(rowid)
         except ValueError:
             return
-        if not (0 <= idx < len(self.results)) or col == "#7":
+        if not (0 <= idx < len(self.results)) or col == "출처":
             return
         try:
             self.show_detail(self.results[idx])
         except Exception as e:
-            self._toast("⚠ 상세 정보를 열지 못했습니다: %s" % e, ms=8000)
+            self._toast("상세 정보를 열지 못했습니다: %s" % e, ms=8000)
             raise
 
     def _on_key_select(self, event=None):
@@ -1692,7 +2130,7 @@ class Lite(ctk.CTk):
         try:
             self.show_detail(self.results[idx])
         except Exception as e:
-            self._toast("⚠ 상세 정보를 열지 못했습니다: %s" % e, ms=8000)
+            self._toast("상세 정보를 열지 못했습니다: %s" % e, ms=8000)
             raise
 
     # ---------- 상세 ----------
@@ -1710,11 +2148,25 @@ class Lite(ctk.CTk):
         if x.get("year"):
             rows.append(("학년도", f"{x['year']}학년도 요강"))
 
+        #  2028 지원자에게 — 이 대학이 2028학년도에 바꾸는 것(전형계획·보도
+        #  기준, tools/curated_2028.py). 판정은 위 학년도 요강으로 낸 것이고
+        #  이 내용은 계산에 넣지 않았다.
+        pv = x.get("preview_2028")
+        if pv and getattr(self, "target_var", None) is not None \
+                and self._axes()[1] >= engine.UNIFIED_SUNEUNG_YEAR:
+            rows.append(("2028 기준", "%s · %s · 계산에 넣지 않음"
+                         % (pv.get("basis") or "", pv.get("as_of") or "")))
+            srcs = pv.get("sources") or {}
+            for e in pv.get("items") or []:
+                s = srcs.get(e.get("src")) or {}
+                rows.append(("2028 " + (e.get("topic") or ""),
+                             "%s [%s]" % (e.get("text"), s.get("name") or e.get("src"))))
+
         # 수능최저 기준의 출처 — 이 학과 것인지, 전형 공통인지, 못 찾은 것인지
         mk = x.get("match")
         if mk:
             lb = MATCH_LABEL.get(mk, mk)
-            rows.append(("최저 근거", ("⚠ " + lb) if mk in MATCH_CAUTION else lb))
+            rows.append(("최저 근거", ("" + lb) if mk in MATCH_CAUTION else lb))
 
         #  어디가 컷이 **어느 전형의 것인지**. 요강이 없는 대학은 전형을
         #  어디가 이름대로 나눠 담는다. 예전에는 한 학과의 전형 셋을
@@ -1748,7 +2200,7 @@ class Lite(ctk.CTk):
         #  한 유형 안에서 최저가 갈린다 — 어느 전형 기준인지 알려 준다.
         #  (서울대 지역균형은 3합 7, 일반전형은 미적용이다)
         if x.get("su_note"):
-            rows.append(("⚠ 전형별 최저", str(x["su_note"])))
+            rows.append(("전형별 최저", str(x["su_note"])))
 
         # 충족 여유 — '통과' 만으로는 얼마나 여유가 있는지 알 수 없다
         su = x.get("suneung") or {}
@@ -1764,7 +2216,7 @@ class Lite(ctk.CTk):
 
         # 계열 불일치 — 지원 자체가 안 되는 경우
         if x.get("gyeyeol_match") is False:
-            rows.append(("계열", "⚠ 내 계열과 모집 계열이 다릅니다"))
+            rows.append(("계열", "내 계열과 모집 계열이 다릅니다"))
 
         # ⚠️ 자동 추출본의 method / gyogwa 는 요강에서 읽은 값이 아니라 **기본값**이다.
         # {"교과":100} 과 반영교과 국어·수학·영어·사회·과학 은 교과 계산이 죽지
@@ -2047,7 +2499,7 @@ class Lite(ctk.CTk):
             lb = gw.get("label")
             rows.append(("학년비중", f"{txt}  ({lb} · 대학 공시)" if lb else f"{txt}  (대학 공시)"))
         else:
-            rows.append(("학년비중", "대학이 공시하지 않음 → 내가 설정한 비중으로 계산"))
+            rows.append(("학년비중", "미공시 — 내 비중으로 계산"))
 
         cnt = x.get("count")
         eod_recruit = None
@@ -2070,200 +2522,301 @@ class Lite(ctk.CTk):
 
         if not rows:
             return
-        box = ctk.CTkFrame(parent, fg_color=C["card2"], corner_radius=10)
-        box.pack(fill="x", padx=16, pady=(6, 4))
-        ctk.CTkLabel(box, text="📋 이 전형의 지원 기준", font=(FONT, 12, "bold"),
-                     text_color=C["blue"]).pack(anchor="w", padx=12, pady=(6, 2))
-        for label, val in rows:
-            row = ctk.CTkFrame(box, fg_color="transparent")
-            row.pack(fill="x", padx=14, pady=1)
-            ctk.CTkLabel(row, text=label, width=64, anchor="w", font=(FONT, 11),
-                         text_color=C["muted"]).pack(side="left")
-            ctk.CTkLabel(row, text=val, font=(FONT, 11), text_color=C["text"],
-                         anchor="w", justify="left", wraplength=540).pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(box, text="", height=4).pack()
+        box = self._card(parent)
+        box.pack(fill="x", pady=(0, 10), padx=(0, 6))
+        self._title(box, "지원 기준").pack(anchor="w", padx=18, pady=(14, 4))
+        grid = Plain(box); grid.pack(fill="x", padx=18)
+        grid.grid_columnconfigure(1, weight=1)
+        for i, (label, val) in enumerate(rows):
+            Label(grid, text=label, anchor="w", font=(FONT, 11), wraplength=96,
+                  justify="left", text_color=C["muted"]
+                  ).grid(row=i, column=0, sticky="nw", padx=(0, 12), pady=3)
+            Label(grid, text=val, font=(FONT, 11), text_color=C["text"],
+                  anchor="w", justify="left", wraplength=510
+                  ).grid(row=i, column=1, sticky="w", pady=3)
+        Plain(box, width=1, height=8).pack(pady=(0, 4))
+
+    def _peers(self, r):
+        """같은 대학 같은 학과의 전형들. 목록 거르기와 상관없이 다 모은다."""
+        same = [x for x in (self._calc_rows or self.results)
+                if x["univ"] == r["univ"] and x["unit"] == r["unit"]
+                and (x is r or self.show_narrow.get() or not x.get("narrow"))]
+        return same if any(x is r for x in same) else [r]
 
     def show_detail(self, r):
-        try:
-            same = [x for x in self.results if x["univ"] == r["univ"] and x["unit"] == r["unit"]] or [r]
-            win = self._top(); win.title(f"{r['univ']} · {r['unit']}")
-            win.geometry("760x680"); win.configure(fg_color=C["bg"]); win.resizable(True, True)
-            head = ctk.CTkFrame(win, fg_color=C["card"], corner_radius=0); head.pack(fill="x")
-            ctk.CTkLabel(head, text=r["univ"], font=("Malgun Gothic", 14), text_color=C["muted"]
-                         ).pack(anchor="w", padx=20, pady=(14, 0))
-            ctk.CTkLabel(head, text=r["unit"], font=("Malgun Gothic", 22, "bold"), text_color=C["text"]
-                         ).pack(anchor="w", padx=20, pady=(0, 4))
-            info = f"{r.get('gyeyeol') or '-'}계열"
-            if r.get("count"):
-                info += f"  ·  정원 {r['count']}명"
-            elif r.get("count_total"):
-                #  전형별 인원을 요강에서 못 찾은 경우. 총계를 총계라고
-                #  밝혀서 보여준다 — 안 보여주면 규모를 가늠할 수 없다.
-                info += f"  ·  총 모집 {r['count_total']}명(전형별 미상)"
-            if r.get("college"): info += f"  ·  {r['college']}"
-            u_name = r.get("unit", "")
-            if any(sym in u_name for sym in ["*", "†", "★", "◆", "※"]):
-                badge_row = ctk.CTkFrame(head, fg_color="transparent")
-                badge_row.pack(anchor="w", padx=20, pady=(0, 8))
-                b_frame = ctk.CTkFrame(badge_row, fg_color=C["card2"], corner_radius=6)
-                b_frame.pack(side="left")
-                ctk.CTkLabel(b_frame, text="📌 대학 모집요강 표 세부 각주(Footnote) 대상 학과 (하단 '출처 원문 보기'에서 대학별 원문 확인 가능)",
-                             font=("Malgun Gothic", 11, "bold"), text_color=C["blue"]).pack(padx=8, pady=3)
+        """학과 하나 — 왼쪽에서 전형을 고르면 오른쪽에 그 전형의 비교가 나온다."""
+        same = self._peers(r)
+        win = self._top(); win.title(f"{r['univ']} · {r['unit']}")
+        win.geometry("1080x800"); win.minsize(860, 560)
+        win.configure(fg_color=C["bg"]); win.resizable(True, True)
+        now = {"i": next(i for i, x in enumerate(same) if x is r)}
+        hero = viz.Chart(win, C, lambda cv: self._paint_unit(cv, same[now["i"]]), height=128)
+        hero.pack(fill="x", padx=16, pady=(16, 12))
+        body = Plain(win); body.pack(fill="both", expand=True, padx=(16, 8), pady=(0, 12))
+        left = Plain(body, width=286)
+        left.pack(side="left", fill="y"); left.pack_propagate(False)
+        side = ctk.CTkScrollableFrame(left, fg_color="transparent")
+        side.pack(fill="both", expand=True)
+        right = ctk.CTkScrollableFrame(body, fg_color="transparent")
+        right.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        cards = []
 
-            ctk.CTkLabel(head, text=info, font=("Malgun Gothic", 12), text_color=C["muted"]
-                         ).pack(anchor="w", padx=20, pady=(0, 12))
-            body = ctk.CTkScrollableFrame(win, fg_color="transparent")
-            body.pack(fill="both", expand=True, padx=12, pady=12)
-            ctk.CTkLabel(body, text="진학 방법 (전형별)", font=("Malgun Gothic", 14, "bold"),
-                         text_color=C["text"]).pack(anchor="w", pady=(0, 8))
-            for x in same:
-                card = ctk.CTkFrame(body, fg_color=C["card"], corner_radius=14,
-                                    border_width=1, border_color=C["line"]); card.pack(fill="x", pady=6)
-                top = ctk.CTkFrame(card, fg_color="transparent"); top.pack(fill="x", padx=16, pady=(12, 2))
-                ctk.CTkLabel(top, text=f"{x['category']}전형", font=("Malgun Gothic", 15, "bold"),
-                             text_color=C["blue"]).pack(side="left")
-                ctk.CTkLabel(top, text=f"  {x['band']}", font=("Malgun Gothic", 13, "bold"),
-                             text_color=BAND_COLOR.get(x["band"], C["gray"])).pack(side="left", padx=6)
-                ctk.CTkLabel(top, text=x["_verdict"], font=("Malgun Gothic", 12),
-                             text_color=C["muted"]).pack(side="right")
-                req = x.get("rule_sentence") or x.get("rule_label") or x["suneung"].get("label") \
-                    or "수능최저 미적용(또는 정보 없음)"
-                
-                # 원문 3줄 요약 & 수험생 체크포인트
-                guide = meta.get_admission_guide(x.get("univ",""), x.get("category",""), x.get("track_name",""), req,
-                                                 status=x["suneung"].get("status"),
-                                                 unit=x.get("unit", ""))
-                gbox = ctk.CTkFrame(card, fg_color=C["card2"], corner_radius=10)
-                gbox.pack(fill="x", padx=16, pady=(6, 4))
-                ctk.CTkLabel(gbox, text="📋 모집요강 핵심 요약 & 수험생 체크포인트",
-                             font=("Malgun Gothic", 12, "bold"), text_color=C["blue"]).pack(anchor="w", padx=12, pady=(6, 2))
-                ctk.CTkLabel(gbox, text=f"• 선발 방식: {guide['method']}",
-                             font=("Malgun Gothic", 11), text_color=C["text"], wraplength=630, justify="left").pack(anchor="w", padx=14, pady=(1, 1))
-                ctk.CTkLabel(gbox, text=f"• 수능 최저: {guide['suneung']}",
-                             font=("Malgun Gothic", 11), text_color=C["text"], wraplength=630, justify="left").pack(anchor="w", padx=14, pady=(1, 1))
-                for cp in guide["checkpoints"]:
-                    ctk.CTkLabel(gbox, text=f"• 체크사항: {cp}",
-                                 font=("Malgun Gothic", 11, "bold"), text_color=C["green"], wraplength=630, justify="left").pack(anchor="w", padx=14, pady=(1, 3))
+        def show(i):
+            now["i"] = i
+            for n, c in enumerate(cards):
+                c.configure(border_width=2 if n == i else 0)
+            hero.redraw()
+            for w in right.winfo_children():
+                w.destroy()
+            right._parent_canvas.yview_moveto(0)
+            try:
+                self._detail_body(right, same[i])
+            except Exception as e:
+                Label(right, text=f"상세 정보를 불러오는 중 오류가 발생했습니다:\n{e}",
+                      font=(FONT, 12), text_color=C["red"]).pack(padx=16, pady=16)
+                raise
+        for i, x in enumerate(same):
+            cards.append(self._track_card(side, x, lambda i=i: show(i)))
+        show(now["i"])
+        return win
 
-                # 대학이 공시한 지원 기준 (전형요소·반영교과·환산표·학년비중·모집인원)
-                # 데이터에는 있는데 화면에 안 보이던 것들. 모바일 앱과 같은 항목이다.
-                self._criteria_box(card, x)
+    def _paint_unit(self, cv, x):
+        """상세 창 머리 — 학과 이름, 내 값, 차이, 작년 컷."""
+        s, W = cv._s, cv.W
+        H = round(cv._want_h * s)
+        im, d = viz.paint_hero(cv, H, 22 * s)
+        c, K, wt = x["_cmp"], viz.K, "#ffffff"
+        mid = W - 214 * s
+        if c is not None and c.gap is not None:
+            d.rounded_rectangle([(mid - 58 * s) * K, (H / 2 - 5 * s) * K,
+                                 (mid + 58 * s) * K, (H / 2 + 27 * s) * K], 16 * s * K, fill=wt)
+        cv.put(im)
+        info = f"{x.get('gyeyeol') or '-'}계열"
+        if x.get("count"):
+            info += f"  ·  정원 {x['count']}명"
+        elif x.get("count_total"):
+            #  전형별 인원을 요강에서 못 찾은 경우. 총계를 총계라고
+            #  밝혀서 보여준다 — 안 보여주면 규모를 가늠할 수 없다.
+            info += f"  ·  총 모집 {x['count_total']}명(전형별 미상)"
+        if x.get("college"):
+            info += f"  ·  {x['college']}"
+        room = (mid - 170 * s if c is not None else W - 30 * s) - 24 * s
+        cv.text(24 * s, 30 * s, x["univ"], 13, fill=wt)
+        size = 23
+        while True:                               # 긴 학과 이름은 줄여서라도 한 줄에
+            t = cv.text(24 * s, 60 * s, x["unit"], size, True, wt)
+            if size <= 13 or cv.bbox(t)[2] <= 24 * s + room:
+                break
+            cv.delete(t); size -= 1
+        cv.text(24 * s, 94 * s, info, 12, fill=wt, width=room)
+        if c is None:
+            return
+        pct = c.pct
+        cv.text(mid - 76 * s, 38 * s, "내 백분위" if pct else "내 내신", 12, fill=wt, anchor="e")
+        cv.text(mid - 76 * s, 74 * s, "–" if c.my is None else c.fmt(c.my), 31, True, wt, "e")
+        if c.gap is not None:
+            cv.text(mid, H / 2 + 11 * s, viz.gap_text(c), 13, True,
+                    uikit.readable(uikit.palette("밝게", self.prefs["color"])[
+                        viz.INK.get(viz.zone_of(c), "gray")], "#ffffff"), "center")
+        cv.text(mid + 76 * s, 38 * s, "추정 컷" if c.estimated else "작년 컷", 12, fill=wt)
+        cv.text(mid + 76 * s, 74 * s, c.fmt(c.cut), 31, True, wt)
 
-                ctk.CTkLabel(card, text="수능최저 세부: " + req, font=("Malgun Gothic", 11), text_color=C["muted"],
-                             wraplength=630, justify="left").pack(anchor="w", padx=16, pady=(4, 2))
-                ctk.CTkLabel(card, text="내 점수 충족 여부: " + x["suneung"].get("detail", "-"),
-                             font=("Malgun Gothic", 11, "bold"), text_color=C["text"], wraplength=630,
-                             justify="left").pack(anchor="w", padx=16, pady=(0, 2))
-                if features.IPGYEOL_ENABLED and x.get("ipgyeol_naesin"):
-                    if x.get("ipgyeol_low") is not None:
-                        ip_txt = (f"📊 합격 내신컷: {x['ipgyeol_naesin']}등급  "
-                                  f"(합격 최저 {x['ipgyeol_low']}등급, {x.get('ipgyeol_type','')})")
-                    else:
-                        ip_txt = f"📊 합격 내신컷: {x['ipgyeol_naesin']}등급  ({x.get('ipgyeol_type','')})"
-                    ctk.CTkLabel(card, text=ip_txt,
-                                 font=("Malgun Gothic", 12, "bold"), text_color=C["green"]
-                                 ).pack(anchor="w", padx=16, pady=(2, 0))
-                # 어디가(대입정보포털) 전년도 결과공개
-                ed = x.get("eodiga") or []
-                if ed:
-                    yr = x.get("eodiga_year") or ""
-                    box = ctk.CTkFrame(card, fg_color=C["card2"], corner_radius=10)
-                    box.pack(fill="x", padx=16, pady=(4, 4))
-                    ctk.CTkLabel(box, text=f"🔎 어디가 전년도({yr}) 결과공개 · 공식 발표",
-                                 font=("Malgun Gothic", 12, "bold"), text_color=C["blue"]
-                                 ).pack(anchor="w", padx=12, pady=(8, 2))
-                    for e in ed[:8]:
-                        lab = (e.get("label") or "").replace("학생부교과", "").replace("학생부종합", "종합")
-                        parts = [lab.strip("()") or "전형"]
-                        if e.get("competition") is not None:
-                            parts.append(f"경쟁률 {e['competition']}:1")
-                        if e.get("chungwon") is not None:
-                            parts.append(f"충원 {int(e['chungwon'])}명")
-                        if e.get("grade70") is not None:
-                            cut = f"70%컷 {e['grade70']}등급"
-                            if e.get("score70") is not None:
-                                cut += f"(환산 {e['score70']})"
-                            if e.get("grade50") is not None:
-                                cut += f" · 50%컷 {e['grade50']}등급"
-                            parts.append(cut)
-                        else:
-                            parts.append("입시결과 미제출")
-                        ctk.CTkLabel(box, text="• " + "  ·  ".join(parts),
-                                     font=("Malgun Gothic", 11), text_color=C["text"],
-                                     wraplength=620, justify="left").pack(anchor="w", padx=14, pady=(0, 1))
-                    ctk.CTkLabel(box, text="※ 70%컷=합격자 70% 지점 성적(낮을수록 우수). 전년도 기준·참고용.",
-                                 font=("Malgun Gothic", 10), text_color=C["muted"]
-                                 ).pack(anchor="w", padx=14, pady=(2, 8))
-                # 정시(수능 백분위) 결과
-                js = x.get("js") or {}
-                if js:
-                    yr = x.get("eodiga_year") or js.get("year") or ""
-                    box = ctk.CTkFrame(card, fg_color=C["card2"], corner_radius=10)
-                    box.pack(fill="x", padx=16, pady=(4, 4))
-                    ctk.CTkLabel(box, text=f"🎯 어디가 전년도({yr}) 정시 결과 · 수능 백분위 기준",
-                                 font=("Malgun Gothic", 12, "bold"), text_color=C["blue"]
-                                 ).pack(anchor="w", padx=12, pady=(8, 2))
-                    if js.get("pct_avg70") is not None:
-                        ctk.CTkLabel(box, text=f"• 평균백분위 70%컷: {js['pct_avg70']}  "
-                                     f"(50%컷 {js.get('pct_avg50','-')})  ·  환산 {js.get('score70','-')}",
-                                     font=("Malgun Gothic", 12, "bold"), text_color=C["green"]
-                                     ).pack(anchor="w", padx=14, pady=(0, 1))
-                        sub = []
-                        if js.get("pct_kor70") is not None: sub.append(f"국어 {js['pct_kor70']}")
-                        if js.get("pct_math70") is not None: sub.append(f"수학 {js['pct_math70']}")
-                        if js.get("pct_tam70") is not None: sub.append(f"탐구 {js['pct_tam70']}")
-                        if js.get("eng70") is not None: sub.append(f"영어 {int(js['eng70'])}등급")
-                        if js.get("hist70") is not None: sub.append(f"한국사 {int(js['hist70'])}등급")
-                        if sub:
-                            ctk.CTkLabel(box, text="• 영역별 70%컷 백분위: " + "  ·  ".join(sub),
-                                         font=("Malgun Gothic", 11), text_color=C["text"]
-                                         ).pack(anchor="w", padx=14, pady=(0, 1))
-                    meta_p = []
-                    if js.get("competition") is not None: meta_p.append(f"경쟁률 {js['competition']}:1")
-                    if js.get("chungwon") is not None: meta_p.append(f"충원 {int(js['chungwon'])}명")
-                    if js.get("recruit") is not None: meta_p.append(f"모집 {int(js['recruit'])}명")
-                    if meta_p:
-                        ctk.CTkLabel(box, text="• " + "  ·  ".join(meta_p),
-                                     font=("Malgun Gothic", 11), text_color=C["muted"]
-                                     ).pack(anchor="w", padx=14, pady=(0, 1))
-                    ctk.CTkLabel(box, text="※ 백분위=높을수록 우수. 왼쪽에 수능 백분위를 넣으면 자동 비교됩니다.",
-                                 font=("Malgun Gothic", 10), text_color=C["muted"]
-                                 ).pack(anchor="w", padx=14, pady=(2, 8))
-                #  **이 판정이 무엇에 근거했는지 먼저 밝힌다.**
-                #  발행본 수시 판정의 36% 는 추정이다. 그걸 모르고 보면
-                #  학생이 추정값을 작년 합격컷 대조와 같은 무게로 믿는다.
-                #  모바일은 처음부터 배지로 보여줬는데 PC 에만 없었다.
-                _bs = x.get("band_source") or ""
-                _lbl = engine.BAND_SOURCE_LABEL.get(_bs)
-                if _lbl:
-                    _warn = (_bs == "heuristic")
-                    _hold = _bs in getattr(engine, "BAND_SOURCE_HOLD", ())
-                    ctk.CTkLabel(card,
-                                 text=("⚠ " if _warn else "" if _hold
-                                       else "✓ ") + _lbl,
-                                 font=("Malgun Gothic", 12, "bold"),
-                                 text_color=(C["orange"] if _warn else
-                                             C["muted"] if _hold
-                                             else C["green"])
-                                 ).pack(anchor="w", padx=16, pady=(2, 0))
-                    ctk.CTkLabel(card,
-                                 text=engine.BAND_SOURCE_DETAIL.get(_bs, ""),
-                                 font=("Malgun Gothic", 10), justify="left",
-                                 wraplength=620, text_color=C["muted"]
-                                 ).pack(anchor="w", padx=16, pady=(0, 2))
-                ctk.CTkLabel(card, text=f"밴드 근거: {x.get('band_basis','-')}  ·  매칭 {x.get('match','-')}",
-                             font=("Malgun Gothic", 11), text_color=C["muted"]).pack(anchor="w", padx=16, pady=(0, 4))
-                if x.get("sources"):
-                    n = len(x["sources"])
-                    ctk.CTkButton(card, text=f"📄 출처 원문 보기 (모집요강·어디가 {n}개, 해당 학과 강조)",
-                                  font=("Malgun Gothic", 11), height=28, fg_color=C["card2"],
-                                  hover_color=C["line"], command=lambda xx=x: self.open_source(xx)
-                                  ).pack(anchor="w", padx=16, pady=(0, 12))
-        except Exception as e:
-            err_box = ctk.CTkFrame(win, fg_color=C["card"], corner_radius=10)
-            err_box.pack(fill="x", padx=16, pady=16)
-            ctk.CTkLabel(err_box, text=f"상세 정보를 불러오는 중 오류가 발생했습니다:\n{e}",
-                         font=("Malgun Gothic", 12), text_color=C["red"]).pack(padx=16, pady=16)
+    def _badge(self, parent, text, role, size=12):
+        """옅은 바탕의 이름표."""
+        return ctk.CTkLabel(parent, text=text, font=(FONT, size, "bold"), height=26,
+                            corner_radius=9, fg_color=C["card2"], text_color=C[role])
+
+    def _track_card(self, parent, x, pick):
+        card = ctk.CTkFrame(parent, fg_color=C["card"], corner_radius=16,
+                            border_width=0, border_color=C["accent"], cursor="hand2")
+        card.pack(fill="x", pady=(0, 8), padx=(0, 6))
+        top = Plain(card); top.pack(fill="x", padx=14, pady=(10, 2))
+        self._badge(top, x["band"], viz.INK.get(x["band"], "gray")).pack(side="right")
+        name = Label(top, text=x["category"], font=(FONT, 13, "bold"), text_color=C["text"])
+        name.pack(side="left")
+        sub = Label(card, text=x.get("track") or "-", font=(FONT, 11), anchor="w",
+                    justify="left", wraplength=228, text_color=C["muted"])
+        sub.pack(fill="x", padx=14, pady=(0, 2 if x["_cmp"] else 12))
+        c = x["_cmp"]
+        if c is not None:
+            def draw(cv):
+                s = cv._s
+                im, d = cv.art(round(cv._want_h * s))
+                viz.draw_scale(d, C, c, (0, 13 * s, cv.W), 8 * s, cv.bg, 7 * s)
+                cv.put(im)
+                cv.text(0, 36 * s, "나 " + ("–" if c.my is None else c.fmt(c.my)), 12, True, C["blue"])
+                cv.text(cv.W, 36 * s, ("추정 컷 " if c.estimated else "컷 ") + c.fmt(c.cut),
+                        12, True, anchor="e")
+            viz.Chart(card, C, draw, height=46).pack(fill="x", padx=14, pady=(0, 10))
+
+        def bind(w):
+            w.bind("<Button-1>", lambda _e: pick(), add="+")
+            for k in w.winfo_children():
+                bind(k)
+        bind(card)
+        return card
+
+    def _detail_body(self, body, x):
+        def card(title=None):
+            box = self._card(body); box.pack(fill="x", pady=(0, 10), padx=(0, 6))
+            if title:
+                head = Plain(box); head.pack(fill="x", padx=18, pady=(14, 4))
+                self._title(head, title).pack(side="left")
+                box.head = head
+            return box
+
+        def note(box, text, role="muted", size=12, bold=False, pady=(0, 4)):
+            Label(box, text=text, font=(FONT, size) + (("bold",) if bold else ()),
+                  text_color=C[role], wraplength=660, justify="left", anchor="w"
+                  ).pack(anchor="w", padx=18, pady=pady)
+
+        # ── 나와 컷 ──
+        c, bs = x["_cmp"], x.get("band_source") or ""
+        box = card(x.get("track") or f"{x['category']}전형")
+        self._badge(box.head, x["band"], viz.INK.get(x["band"], "gray"), 13).pack(side="right")
+        Label(box.head, text=x["_verdict"], font=(FONT, 12), text_color=C["muted"]
+              ).pack(side="right", padx=(0, 10))
+        if c is not None:
+            viz.Chart(box, C, lambda cv: viz.scale_view(cv, c), height=54
+                      ).pack(fill="x", padx=18, pady=(6, 4))
+        #  **이 판정이 무엇에 근거했는지 밝힌다.** 발행본 수시 판정의
+        #  36% 는 추정이다. 그걸 모르고 보면 학생이 추정값을 작년 합격컷
+        #  대조와 같은 무게로 믿는다.
+        if engine.BAND_SOURCE_LABEL.get(bs):
+            note(box, engine.BAND_SOURCE_LABEL[bs],
+                 "orange" if bs == "heuristic" else
+                 "muted" if bs in engine.BAND_SOURCE_HOLD else "green", bold=True)
+            note(box, engine.BAND_SOURCE_DETAIL.get(bs, ""), size=11)
+        note(box, f"{x.get('band_basis', '-')}  ·  매칭 {x.get('match', '-')}", size=11)
+        if features.IPGYEOL_ENABLED and x.get("ipgyeol_naesin"):
+            t = f"합격 내신컷 {x['ipgyeol_naesin']}등급 ({x.get('ipgyeol_type', '')})"
+            if x.get("ipgyeol_low") is not None:
+                t += f"  ·  합격 최저 {x['ipgyeol_low']}등급"
+            note(box, t, "text", bold=True)
+        Plain(box, width=1, height=8).pack(pady=(0, 4))
+
+        # ── 정시 영역별 ──
+        js = x.get("js") or {}
+        if js:
+            self._jeongsi_card(card, note, x, js)
+
+        # ── 수능최저 ──
+        su = x["suneung"]
+        req = x.get("rule_sentence") or x.get("rule_label") or su.get("label") \
+            or "수능최저 미적용(또는 정보 없음)"
+        if x.get("category") != "정시":
+            self._suneung_card(card, note, x, su, req)
+
+        # ── 어디가 전년도 결과 ──
+        ed = x.get("eodiga") or []
+        if ed:
+            box = card(f"어디가 {x.get('eodiga_year') or ''} 결과")
+            g = Plain(box); g.pack(fill="x", padx=18, pady=(0, 14))
+            g.grid_columnconfigure(0, weight=1)
+            for k, t in enumerate(("전형", "경쟁률", "충원", "50%컷", "70%컷", "환산 70%")):
+                Label(g, text=t, font=(FONT, 11), text_color=C["muted"]
+                      ).grid(row=0, column=k, sticky="w" if k == 0 else "e", padx=(0 if k == 0 else 22, 0))
+            for n, e in enumerate(ed[:8], 1):
+                lab = (e.get("label") or "").replace("학생부교과", "교과").replace("학생부종합", "종합")
+                v = lambda k: "–" if e.get(k) is None else "%g" % e[k] \
+                    if isinstance(e[k], (int, float)) else str(e[k])
+                Label(g, text=lab.strip() or "전형", font=(FONT, 12), wraplength=300,
+                      justify="left", text_color=C["text"]).grid(row=n, column=0, sticky="w", pady=2)
+                for k, key in enumerate(("competition", "chungwon", "grade50", "grade70", "score70"), 1):
+                    Label(g, text=v(key), font=(FONT, 12, "bold"),
+                          text_color=C["blue" if key == "grade70" else "text"]
+                          ).grid(row=n, column=k, sticky="e", padx=(22, 0), pady=2)
+
+        # ── 요강 요약 ──
+        guide = meta.get_admission_guide(x.get("univ", ""), x.get("category", ""),
+                                         x.get("track_name", ""), req,
+                                         status=su.get("status"), unit=x.get("unit", ""))
+        box = card("요강 요약")
+        note(box, f"선발 방식: {guide['method']}", "text")
+        note(box, f"수능 최저: {guide['suneung']}", "text")
+        for cp in guide["checkpoints"]:
+            note(box, cp, "green", bold=True)
+        if any(sym in (x.get("unit") or "") for sym in "*†★◆※"):
+            note(box, "요강 각주 대상 학과", "blue", bold=True)
+        Plain(box, width=1, height=8).pack(pady=(0, 4))
+
+        # 대학이 공시한 지원 기준 (전형요소·반영교과·환산표·학년비중·모집인원)
+        self._criteria_box(body, x)
+        if x.get("sources"):
+            ctk.CTkButton(body, text=f"출처 원문 {len(x['sources'])}", height=40, corner_radius=14,
+                          font=(FONT, 13, "bold"), fg_color=C["accent"], hover_color=C["hover"],
+                          text_color=C["on"], command=lambda: self.open_source(x)
+                          ).pack(fill="x", pady=(0, 10), padx=(0, 6))
+
+    def _jeongsi_card(self, card, note, x, js):
+        b, su = self._st.get("baekbunwi") or {}, self._st.get("suneung") or {}
+        num = lambda v: v if isinstance(v, (int, float)) else None
+        rows = []
+
+        def pct(name, my, cut):
+            my, cut = num(my), num(cut)
+            if cut is not None:
+                rows.append((name, None if my is None else my / 100, cut / 100,
+                             "–" if my is None else "%.1f" % my, "%.1f" % cut))
+
+        def grade(name, my, cut):
+            my, cut = num(my), num(cut)
+            if cut is not None:
+                rows.append((name, None if my is None else (10 - my) / 9, (10 - cut) / 9,
+                             "–" if my is None else "%g등급" % my, "%g등급" % cut))
+        pct("평균", engine._student_pct_avg(self._st), js.get("pct_avg70"))
+        pct("국어", b.get("국어"), js.get("pct_kor70"))
+        pct("수학", b.get("수학"), js.get("pct_math70"))
+        pct("탐구", b.get("탐구"), js.get("pct_tam70"))
+        grade("영어", su.get("영어"), js.get("eng70"))
+        grade("한국사", su.get("한국사"), js.get("hist70"))
+        yr = x.get("eodiga_year") or js.get("year") or ""
+        box = card(f"어디가 {yr} 정시 결과")
+        for text, role in (("70%컷", "cut"), ("나", "accent")):
+            Label(box.head, text=text, font=(FONT, 11), text_color=C["muted"]
+                  ).pack(side="right", padx=(4, 0))
+            Plain(box.head, fg_color=C[role], width=14, height=6).pack(side="right", padx=(12, 0))
+        if rows:
+            viz.Chart(box, C, lambda cv: viz.pair_bars(cv, rows), height=38 * len(rows)
+                      ).pack(fill="x", padx=18, pady=(2, 6))
+        parts = []
+        for k, t in (("pct_avg50", "평균백분위 50%컷 {}"), ("score70", "환산 70%컷 {}"),
+                     ("competition", "경쟁률 {}:1"), ("chungwon", "충원 {}명"),
+                     ("recruit", "모집 {}명")):
+            v = js.get(k)
+            if v is not None:
+                parts.append(t.format("%g" % v if isinstance(v, (int, float)) else v))
+        if parts:
+            note(box, "  ·  ".join(parts), size=11)
+        Plain(box, width=1, height=8).pack(pady=(0, 4))
+
+    def _suneung_card(self, card, note, x, su, req):
+        st, match = su.get("status"), x.get("match") or ""
+        #  못 찾은 것은 '없음' 이 아니라 '모른다' 다
+        lost = match in ("미확인", "어디가") or bool(x.get("su_note"))
+        label, role = {"pass": ("충족", "green"), "fail": ("미충족", "red"),
+                       "unknown": ("확인 필요", "orange")}.get(
+            st, ("확인 필요", "orange") if lost else ("최저 없음", "muted"))
+        box = card("수능최저")
+        self._badge(box.head, label, role, 13).pack(side="right")
+        note(box, req, "text", bold=True)
+        if st in ("pass", "fail"):
+            mine = self._st.get("suneung") or {}
+            row = Plain(box); row.pack(fill="x", padx=18, pady=(4, 6))
+            for i, (k, v) in enumerate((
+                    ("국어", mine.get("국어")), ("수학", mine.get("수학")),
+                    ("영어", mine.get("영어")),
+                    ("탐구", f"{mine.get('탐구1')}·{mine.get('탐구2')}"),
+                    ("한국사", mine.get("한국사")))):
+                row.grid_columnconfigure(i, weight=1, uniform="g")
+                t = ctk.CTkFrame(row, fg_color=C["card2"], corner_radius=12)
+                t.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 6, 0))
+                Label(t, text=str(v), font=(FONT, 17, "bold"), text_color=C["blue"]
+                      ).pack(pady=(6, 0))
+                Label(t, text=k, font=(FONT, 11), text_color=C["muted"]).pack(pady=(0, 6))
+        if su.get("detail") and su["detail"] != req:
+            note(box, su["detail"], "text")
+        Plain(box, width=1, height=8).pack(pady=(0, 4))
 
     def open_source(self, r):
         srcs = r.get("sources") or []
@@ -2307,11 +2860,11 @@ class Lite(ctk.CTk):
         win.resizable(True, True)
         state = {"zoom": 1.0, "imgs": []}
         bar = ctk.CTkFrame(win, fg_color=C["card"], corner_radius=0); bar.pack(fill="x")
-        ctk.CTkLabel(bar, text="🔍 확대/축소", font=("Malgun Gothic", 12),
+        Label(bar, text="확대/축소", font=("Malgun Gothic", 12),
                      text_color=C["muted"]).pack(side="left", padx=(14, 8), pady=8)
-        ctk.CTkLabel(bar, text="🟥 빨간 박스 = 해당 학과", font=("Malgun Gothic", 11),
+        Label(bar, text="빨간 박스 = 해당 학과", font=("Malgun Gothic", 11),
                      text_color=C["red"]).pack(side="right", padx=14)
-        zlabel = ctk.CTkLabel(bar, text="100%", font=("Malgun Gothic", 12, "bold"),
+        zlabel = Label(bar, text="100%", font=("Malgun Gothic", 12, "bold"),
                               text_color=C["blue"], width=56)
         sf = ctk.CTkScrollableFrame(win, fg_color="transparent")
 
@@ -2320,7 +2873,7 @@ class Lite(ctk.CTk):
                 w.destroy()
             state["imgs"].clear()
             for l, im in base_imgs:
-                ctk.CTkLabel(sf, text=l, font=("Malgun Gothic", 14, "bold"),
+                Label(sf, text=l, font=("Malgun Gothic", 14, "bold"),
                              text_color=C["blue"]).pack(anchor="w", padx=10, pady=(12, 4))
                 w0 = int(im.width * state["zoom"]); h0 = int(im.height * state["zoom"])
                 ci = ctk.CTkImage(light_image=im, dark_image=im, size=(w0, h0))
@@ -2335,7 +2888,7 @@ class Lite(ctk.CTk):
                       ).pack(side="left", padx=2, pady=8)
         zlabel.pack(side="left", padx=4)
         ctk.CTkButton(bar, text="＋", width=40, height=28, font=("Malgun Gothic", 16, "bold"),
-                      fg_color=C["blue"], hover_color=C["blue"], command=lambda: zoom(0.25)
+                      fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"], command=lambda: zoom(0.25)
                       ).pack(side="left", padx=2, pady=8)
         sf.pack(fill="both", expand=True)
         win.bind("<Control-MouseWheel>", lambda e: zoom(0.25 if e.delta > 0 else -0.25))
@@ -2347,14 +2900,12 @@ class Lite(ctk.CTk):
         topic = self.cfg.get("request_topic", "")
         win = self._top(); win.title("대학/데이터 요청")
         win.geometry("440x300"); win.configure(fg_color=C["card"])
-        ctk.CTkLabel(win, text="✉️ 없는 대학 요청", font=(FONT, 17, "bold"),
+        Label(win, text="대학 요청", font=(FONT, 17, "bold"),
                      text_color=C["text"]).pack(pady=(20, 4))
-        ctk.CTkLabel(win, text="추가를 원하는 대학·학과·전형을 적어주세요.\n관리자에게 바로 전달됩니다.",
-                     font=(FONT, 12), text_color=C["muted"], justify="center").pack()
         box = ctk.CTkTextbox(win, height=110, fg_color=C["card2"], border_color=C["line"],
                              font=(FONT, 13)); box.pack(fill="x", padx=20, pady=12)
         box.insert("1.0", "대학명: \n학과(선택): \n내용: ")
-        msg = ctk.CTkLabel(win, text="", font=(FONT, 11), text_color=C["green"]); msg.pack()
+        msg = Label(win, text="", font=(FONT, 11), text_color=C["green"]); msg.pack()
 
         def send():
             text = box.get("1.0", "end").strip()
@@ -2380,7 +2931,7 @@ class Lite(ctk.CTk):
                         headers={"Title": "jinhak request", "User-Agent": "Mozilla/5.0"})
                     urllib.request.urlopen(req, context=ssl._create_unverified_context(),
                                            timeout=15).read()
-                    self.after(0, lambda: (msg.configure(text="✅ 전송 완료! 감사합니다.",
+                    self.after(0, lambda: (msg.configure(text="전송 완료! 감사합니다.",
                                            text_color=C["green"]),
                                            win.after(1200, win.destroy)))
                 except Exception:
@@ -2388,7 +2939,7 @@ class Lite(ctk.CTk):
                                text_color=C["red"]))
             threading.Thread(target=work, daemon=True).start()
 
-        ctk.CTkButton(win, text="전송", command=send, fg_color=C["blue"], width=140,
+        ctk.CTkButton(win, text="전송", command=send, fg_color=C["accent"], hover_color=C["hover"], text_color=C["on"], width=140,
                       font=(FONT, 13, "bold")).pack(pady=10)
 
     def _update(self):
@@ -2397,6 +2948,7 @@ class Lite(ctk.CTk):
                         "관리자가 config.json에 Git raw 주소를 넣어야 합니다.")
             return
         self._fetch_data(silent=False)
+        self._fetch_guide()
 
     def _fetch_data(self, silent=True):
         """온라인에서 최신 데이터 확인·다운로드. silent=True면 조용히(자동)."""
@@ -2453,7 +3005,7 @@ class Lite(ctk.CTk):
             pass
         t = self._top(); t.geometry("380x120"); t.configure(fg_color=C["card"])
         t.transient(self); t.title(""); t.resizable(False, False)
-        ctk.CTkLabel(t, text=msg, font=("Malgun Gothic", 13), text_color=C["text"],
+        Label(t, text=msg, font=("Malgun Gothic", 13), text_color=C["text"],
                      wraplength=340, justify="left").pack(expand=True, padx=16, pady=16)
         self._toastwin = t
         t.after(ms, lambda: (t.winfo_exists() and t.destroy()))

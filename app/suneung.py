@@ -7,8 +7,27 @@ suneung.py — 수능최저학력기준 충족 여부 판정.
 등급은 1(최상)~9. 미응시 영역은 생략 또는 None.
 """
 
+#  2028 통합수능의 '탐구' 를 대학이 어떻게 세나 — 네 갈래다
+#  (docs/2015_2022_전환_정리.md §3-3, 베리타스알파 2026.12.04).
+#
+#    best1    통합사회·통합과학 중 나은 등급 하나(고려대·경희대 등)
+#    avg2     두 과목 평균(의대 16개교)
+#    science  통합과학만(의대 18개교·약대 20개교 등)
+#    social   통합사회만(대구한의대 인문)
+#
+#  그리고 하나 더 — 사회·과학을 **각각 한 영역**으로 세는 대학(성균관대·
+#  중앙대·연세대). 그건 탐구 모드가 아니라 pool 에 '사회'·'과학' 영역을
+#  따로 넣어 받는다(`_area_grade`).
+TAMGU_NAMED = {"science": "통합과학", "social": "통합사회"}
+AREA_NAMED = {"사회": "통합사회", "과학": "통합과학"}
+
+
 def _tamgu_grade(student, mode):
-    """탐구 영역 대표 등급을 mode(best1/avg2)에 따라 계산."""
+    """탐구 영역 대표 등급을 mode(best1/avg2/science/social)에 따라 계산."""
+    if mode in TAMGU_NAMED:
+        #  지정 과목이 없는 학생(2015 선택형 수능)이면 셀 수 없다
+        g = student.get(TAMGU_NAMED[mode])
+        return g if isinstance(g, (int, float)) else None
     g = [student.get("탐구1"), student.get("탐구2")]
     g = [x for x in g if isinstance(x, (int, float))]
     if not g:
@@ -111,6 +130,10 @@ def _area_grade(student, area, rule):
                     # 제한 선택과목 미충족 → 수학 반영 불가
                     return None
         return student.get("수학")
+    if area in AREA_NAMED:
+        #  사회·과학을 각각 한 영역으로 세는 2028 규칙
+        g = student.get(AREA_NAMED[area])
+        return g if isinstance(g, (int, float)) else None
     return student.get(area)
 
 

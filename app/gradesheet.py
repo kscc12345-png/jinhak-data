@@ -252,7 +252,8 @@ class GradeSheet(ctk.CTkToplevel):
         self.view = ctk.CTkSegmentedButton(
             head, values=["학생부", "수능·모의고사"], font=(FONT, 12),
             command=self._switch_view, fg_color=C["card2"],
-            selected_color=C["accent"], unselected_color=C["card2"])
+            selected_color=C.get("tint", C["accent"]),
+            unselected_color=C["card2"])
         self.view.set("학생부")
         self.view.pack(side="left", padx=10)
         ctk.CTkButton(head, text="닫기", width=70, height=28, font=(FONT, 12),
@@ -290,20 +291,21 @@ class GradeSheet(ctk.CTkToplevel):
         self.sem_seg = ctk.CTkSegmentedButton(
             bar, values=self.SEMESTERS, font=(FONT, 12),
             command=self._switch_sem, fg_color=C["card2"],
-            selected_color=C["blue"], unselected_color=C["card2"])
+            selected_color=C.get("tint", C["blue"]),
+            unselected_color=C["card2"])
         self.sem_seg.set(self.sem)
         self.sem_seg.pack(side="left")
         ctk.CTkButton(bar, text="표 붙여넣기", width=104, height=28,
                       font=(FONT, 12), fg_color=C["card2"],
-                      hover_color=C["purple"], text_color=C["text"],
+                      hover_color=C.get("tint", C["purple"]), text_color=C["text"],
                       command=self._paste_dialog).pack(side="right")
         ctk.CTkButton(bar, text="다른 학기로 복사", width=124, height=28,
                       font=(FONT, 12), fg_color=C["card2"],
-                      hover_color=C["green"], text_color=C["text"],
+                      hover_color=C.get("tint", C["green"]), text_color=C["text"],
                       command=self._copy_dialog).pack(side="right", padx=6)
         ctk.CTkButton(bar, text="＋ 과목 추가", width=104, height=28,
                       font=(FONT, 12), fg_color=C["card2"],
-                      hover_color=C["blue"], text_color=C["text"],
+                      hover_color=C.get("tint", C["blue"]), text_color=C["text"],
                       command=self._add_row).pack(side="right", padx=6)
 
         ctk.CTkLabel(self.body, text=GUIDE, font=(FONT, 11), justify="left",
@@ -594,7 +596,8 @@ class GradeSheet(ctk.CTkToplevel):
             grid.grid_columnconfigure(cc, weight=1)
             ctk.CTkCheckBox(grid, text=sm, variable=v, font=(FONT, 12),
                             checkbox_width=18, checkbox_height=18,
-                            fg_color=C["green"], text_color=C["text"]
+                            fg_color=C["green"],
+                            text_color=C.get("on", C["text"])
                             ).grid(row=r, column=cc, sticky="w",
                                    padx=6, pady=5)
         note = ctk.CTkLabel(win, text="", font=(FONT, 11),
@@ -630,7 +633,7 @@ class GradeSheet(ctk.CTkToplevel):
         brow.pack(pady=(12, 14))
         ctk.CTkButton(brow, text="복사", width=100, height=32,
                       font=(FONT, 13), fg_color=C["green"],
-                      command=go).pack(side="left", padx=6)
+                      text_color=C.get("on", "#ffffff"), command=go).pack(side="left", padx=6)
         ctk.CTkButton(brow, text="취소", width=100, height=32,
                       font=(FONT, 13), fg_color=C["card2"],
                       hover_color=C["line"], text_color=C["text"],
@@ -689,7 +692,8 @@ class GradeSheet(ctk.CTkToplevel):
         brow = ctk.CTkFrame(win, fg_color="transparent")
         brow.pack(pady=(0, 14))
         ctk.CTkButton(brow, text="넣기", width=100, height=32, font=(FONT, 13),
-                      fg_color=C["blue"], command=go).pack(side="left", padx=6)
+                      fg_color=C.get("accent", C["blue"]),
+                      text_color=C.get("on", "#ffffff"), command=go).pack(side="left", padx=6)
         ctk.CTkButton(brow, text="취소", width=100, height=32, font=(FONT, 13),
                       fg_color=C["card2"], hover_color=C["line"],
                       text_color=C["text"],

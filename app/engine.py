@@ -278,6 +278,152 @@ def _naesin_avg(student):
 # 밴드 정의: (라벨, 색)
 BANDS = ["안정", "적정", "소신", "위험", "매우위험"]
 
+#  어디가 입결 컷의 등급 체계. 2027학년도까지 합격자는 전부 9등급제다.
+IPGYEOL_CUT_SYSTEM = 9
+#  5등급 내신을 9등급으로 옮겨 견줄지. 판정이 달라지는 일이라 따로 정한다.
+CONVERT_5_TO_9 = False
+
+
+def naesin_avg_on_cut(student):
+    """입결 컷과 견줄 내신 평균 — **컷의 체계(9등급)로 옮긴 뒤의 평균**.
+
+    체질 ① 이후 학생 성적은 제 체계 그대로 엔진에 온다. 교과 환산은
+    `gyogwa.to_scale_system` 이 표마다 옮겨 주지만, 밴드는 5등급 평균을
+    9등급 컷에서 그대로 빼고 있었다. 5등급 2.10(≈9등급 3.03)이 컷 2.6
+    학과에서 '위험' 대신 '안정' 으로 나왔다. 옮기는 것은 **과목별로**다
+    — 평균을 옮기면 값이 다르다.
+
+    반환: (컷 체계 평균, 학생 체계 평균, 학생 체계)
+    """
+    sys_ = int(student.get("grade_system") or 9)
+    own = _naesin_avg(student)
+    if sys_ == IPGYEOL_CUT_SYSTEM or own is None or not CONVERT_5_TO_9:
+        return own, own, sys_
+    moved = gyogwa.to_scale_system(student.get("naesin") or {},
+                                   sys_, IPGYEOL_CUT_SYSTEM)
+    #  옮길 길이 없으면(9→5 같은) 견주지 않는다
+    if moved is None:
+        return None, own, sys_
+    return _naesin_avg({"naesin": moved}), own, sys_
+
+
+#  ── 학생의 세 축 (모바일 student.dart 와 같은 규칙) ───────────────
+#
+#    ① 내신 교육과정 → 내신 체계 9/5등급
+#    ② 지원 학년도   → 수능 체제(2028~ 통합형), 자료 연도
+#    ③ 졸업 여부·졸업 연도 → 지원자격, 대학별 졸업생 내신 처리
+#
+#  2015 이수 N수생은 9등급 내신으로 2028 통합수능을 친다. '교육과정'
+#  하나로 묶으면 그 학생을 틀리게 본다. docs/2015_2022_전환_정리.md
+TARGET_YEARS = (2027, 2028)
+UNIFIED_SUNEUNG_YEAR = 2028
+LAST_GRAD_2015 = 2027
+
+
+def grad_year_choices(is22, target_year):
+    hi = target_year - 1 if is22 else min(target_year - 1, LAST_GRAD_2015)
+    return [hi - i for i in range(5)]
+
+
+def normalize_axes(is22, target_year, graduate, grad_year):
+    """세 축을 말이 되는 조합으로 맞춘다 → (target_year, graduate, grad_year, locked).
+
+    고른 것을 거스르는 건 **있을 수 없는 조합**일 때뿐이다.
+      2022 개정 내신 → 2028학년도부터(2025 고1 첫 세대), 2028이면 재학생
+      2015 개정 · 2028 → 졸업생(N수) — 2015 이수자는 2027년 2월에 끝난다
+    grad_year 는 **실제 졸업(예정) 연도**를 돌려준다(졸업예정자는 target_year).
+    """
+    if is22 and target_year < UNIFIED_SUNEUNG_YEAR:
+        target_year = UNIFIED_SUNEUNG_YEAR
+    locked = False
+    if is22 and target_year == UNIFIED_SUNEUNG_YEAR:
+        graduate, locked = False, True
+    if not is22 and target_year > LAST_GRAD_2015:
+        graduate, locked = True, True
+    if graduate:
+        ch = grad_year_choices(is22, target_year)
+        if grad_year not in ch:
+            grad_year = ch[0]
+    else:
+        grad_year = target_year
+    return target_year, graduate, grad_year, locked
+
+
+def axes_payload(is22, target_year, graduate, grad_year):
+    """엔진에 보낼 세 축 값 — student 딕셔너리에 그대로 펴 넣는다."""
+    target_year, graduate, grad_year, _ = normalize_axes(
+        is22, target_year, graduate, grad_year)
+    return {"grade_system": 5 if is22 else 9, "target_year": target_year,
+            "graduate": graduate, "grad_year": grad_year}
+
+
+def data_year_gap_notice(target_year, data_years):
+    """지원 학년도보다 자료 학년도가 이르면 그 사실을 한 문단으로. 같으면 None."""
+    ys = {int(y) for y in data_years if isinstance(y, (int, float))}
+    if not ys or max(ys) >= target_year:
+        return None
+    newest = max(ys)
+    return f"판정은 {newest}학년도 요강 기준 · {target_year}학년도 요강 미발표"
+
+
+def preview_2028_for(univ, unit):
+    """이 학과에 해당하는 '2028학년도에 바뀌는 것' (tools/curated_2028.py).
+
+    의약계열 항목(`units` 정규식)은 그 학과에만, 나머지는 대학 전체에.
+    계산에는 쓰지 않는다 — 글로 보여 줄 뿐이다.
+    """
+    pv = univ.get("preview_2028")
+    if not isinstance(pv, dict):
+        return None
+    name = unit.get("unit") or ""
+    items = [dict(e) for e in (pv.get("items") or [])
+             if isinstance(e, dict)
+             and (not e.get("units") or re.search(e["units"], name))]
+    if not items:
+        return None
+    return {"as_of": pv.get("as_of"), "basis": pv.get("basis"),
+            "sources": pv.get("sources"), "items": items}
+
+
+def eligibility_failure(elig, student):
+    """지원자격(졸업 여부·졸업 연도)에 걸리면 그 이유를, 아니면 None.
+
+    2028학년도에는 졸업예정자만 받는 전형(고려대 정시 교과우수, 국민대
+    교과우수자 Ⅰ)과 졸업생만 받는 전형(국민대 Ⅱ)이 생겼다. 형식:
+
+      {"grad": "expected_only" | "graduates_only",
+       "grad_from": 2022, "grad_to": 2027,     # 졸업 연도(2월) 범위
+       "label": "2028년 2월 졸업예정자만"}
+
+    학생이 졸업 연도를 안 보낸 경우(예전 저장본)는 **판정하지 않는다** —
+    모르는 것을 '지원불가' 로 읽으면 갈 수 있는 곳을 숨긴다.
+    """
+    if not elig:
+        return None
+    gy = student.get("grad_year")
+    grad = student.get("graduate")
+    if not isinstance(gy, int) or not isinstance(grad, bool):
+        return None
+    label = elig.get("label") or ""
+    kind = elig.get("grad")
+    if kind == "expected_only" and grad:
+        return label or "졸업예정자만 지원"
+    if kind == "graduates_only" and not grad:
+        return label or "졸업생만 지원"
+    lo, hi = elig.get("grad_from"), elig.get("grad_to")
+    if isinstance(lo, int) and gy < lo:
+        return label or f"{lo}년 이후 졸업자만 지원"
+    if isinstance(hi, int) and gy > hi:
+        return label or f"{hi}년 이전 졸업자만 지원"
+    return None
+
+
+def _navg_label(cut_avg, own_avg, sys_):
+    """근거 칸에 적을 내신. 5등급제 학생이면 자기 숫자와 옮긴 숫자를 함께."""
+    if sys_ == IPGYEOL_CUT_SYSTEM or not CONVERT_5_TO_9:
+        return f"{cut_avg:.2f}"
+    return f"{own_avg:.2f}({sys_}등급제)→9등급 {cut_avg:.2f}"
+
 
 def _band_by_cut(diff):
     """컷 − 내신(+면 학생이 우수) → (밴드, 점수)."""
@@ -314,14 +460,16 @@ def admission_band(su, gy, student, unit):
         return ("판정보류", None, "성적/조건 정보 부족")
 
     cut = (unit.get("ipgyeol_naesin") if unit else None) if features.IPGYEOL_ENABLED else None
-    navg = _naesin_avg(student)
+    #  컷은 9등급이다 — 학생 평균도 9등급으로 옮겨서 견준다
+    navg, own_avg, gsys = naesin_avg_on_cut(student)
     if navg is None:
         return ("판정보류", None, "내신 입력 시 판정")
+    nl = _navg_label(navg, own_avg, gsys)
     if cut is not None:
-        diff = cut - navg  # +면 학생이 컷보다 우수
+        diff = cut - navg
         band, score = _band_by_cut(diff)
         more = "여유 " if diff >= 0 else ""
-        return (band, score, f"내신 {navg:.2f} vs 컷 {cut} ({more}{diff:+.2f})")
+        return (band, score, f"내신 {nl} vs 컷 {cut} ({more}{diff:+.2f})")
     ref = _cut_ref(unit)
     if ref is None:
         return ("판정보류", None, "견줄 작년 합격컷 없음")
@@ -329,7 +477,7 @@ def admission_band(su, gy, student, unit):
     band, score = _band_by_cut(diff)
     if band == "안정":       # 이 학과의 컷이 아니다
         band, score = "적정", 72
-    return (band, score, f"내신 {navg:.2f} vs {ref.get('from')} "
+    return (band, score, f"내신 {nl} vs {ref.get('from')} "
                          f"{ref.get('n')}곳 추정 컷 {ref['cut']} ({diff:+.2f})")
 
 
@@ -358,7 +506,9 @@ BAND_SOURCE_DETAIL = {
     "blocked": "수능최저 미충족 또는 성적 정보 부족으로 판정할 수 없습니다.",
 }
 
-#  논술 · 실기는 논술 · 실기 점수가 합격을 가른다. 내신으로 판정하지 않는다.
+#  논술·실기는 논술·실기 점수가 합격을 가른다. 내신만으로 밴드를 매기면
+#  학생이 갈 수 있는 전형을 지레 포기하거나, 반대로 믿는다. 작년 결과도
+#  어디가에 없다 — 있던 컷은 같은 학과의 교과·종합 것이었다.
 SKILL_CATEGORIES = ("논술", "실기")
 
 #  밴드를 매기지 않은 근거 — 화면에서 회색. 검증된 초록으로 보이면 안 된다.
@@ -380,7 +530,7 @@ def band_source(su, gy, student, unit, is_jeongsi):
     st = (su or {}).get("status")
     if st in ("fail", "unknown"):
         return "blocked"
-    if _naesin_avg(student) is None:
+    if naesin_avg_on_cut(student)[0] is None:
         return "nograde"
     cut = (unit.get("ipgyeol_naesin") if unit else None) \
         if features.IPGYEOL_ENABLED else None
@@ -763,6 +913,12 @@ def eval_unit(univ, track, unit, student):
         band, bscore = "판정보류", None
         bbasis = f"{track['category']} 전형 — 내신으로 판정 안 함"
         bsource = "skill"
+    #  축 ③ — 지원자격. 갈 수 없는 전형을 '안정' 으로 보여 주면 안 된다.
+    elig = unit.get("eligibility") or track.get("eligibility")
+    elig_fail = eligibility_failure(elig, student)
+    if elig_fail:
+        band, bscore, bbasis = "지원불가", 0, f"지원자격 — {elig_fail}"
+        bsource = "blocked"
     return {
         "univ": univ["name"], "univ_code": univ["code"],
         "year": univ.get("year"),
@@ -798,6 +954,9 @@ def eval_unit(univ, track, unit, student):
         "js_spec": (univ.get("js_spec") if is_jeongsi else None),
         "auto": bool(univ.get("auto") or track.get("auto")),
         "confidence": (rule or {}).get("confidence") if rule else None,
+        "eligibility": elig,
+        "eligibility_fail": elig_fail,
+        "preview_2028": preview_2028_for(univ, unit),
         "band": band, "band_score": bscore, "band_basis": bbasis,
         # 이 판정이 무엇에 근거했는가 — 추정인지 작년 컷 대조인지
         "band_source": bsource,
@@ -825,6 +984,8 @@ def eval_unit(univ, track, unit, student):
         #  전형의 컷이라고 읽는다.
         "ipgyeol_choices": unit.get("ipgyeol_choices"),
         "ipgyeol_naesin": unit.get("ipgyeol_naesin"),
+        #  이 학과의 컷이 없을 때 견준 비슷한 학과들의 컷(화면의 '추정 컷')
+        "cut_ref": unit.get("cut_ref"),
         "ipgyeol_low": unit.get("ipgyeol_low"),
         "ipgyeol_type": unit.get("ipgyeol_type"),
         "ipgyeol_page": unit.get("ipgyeol_page"),
@@ -839,6 +1000,69 @@ def eval_unit(univ, track, unit, student):
         # 원문 이미지·강조박스(라이트용, publish가 부착)
         "sources": unit.get("sources"),
     }
+
+
+class BandCompare:
+    """화면이 그리는 '나 대 컷' 하나.
+
+    my 는 학생 값(없으면 None), cut 은 작년 70%컷. pct 면 백분위(클수록
+    유리), 아니면 9등급 내신(작을수록 유리). gap 은 늘 +가 유리하다.
+    """
+    __slots__ = ("my", "cut", "pct", "estimated", "weighted")
+
+    def __init__(self, my, cut, pct=False, estimated=False, weighted=False):
+        self.my, self.cut, self.pct = my, cut, pct
+        self.estimated, self.weighted = estimated, weighted
+
+    @property
+    def gap(self):
+        if self.my is None:
+            return None
+        return self.my - self.cut if self.pct else self.cut - self.my
+
+    @property
+    def steps(self):
+        """밴드가 갈리는 자리 — `_band_by_cut` · `_band_of` 와 같은 값."""
+        return (-6, -3, 0, 3) if self.pct else (-0.7, -0.3, 0, 0.5)
+
+    def fmt(self, v):
+        return ("%.1f" if self.pct else "%.2f") % v
+
+
+def band_compare(r, student, naesin_on_cut=None):
+    """`eval_unit` 결과에서 '나 대 컷' 을 꺼낸다. 견줄 컷이 없으면 None.
+
+    `admission_band` · `jeongsi_band` 와 같은 길을 간다. 어긋나면 그림의
+    점과 판정 이름이 다른 말을 한다(tools/test_viz.py 가 본다).
+    모바일 engine.dart 의 bandCompare 와 같다.
+    """
+    num = lambda v: float(v) if isinstance(v, (int, float)) else None
+    if not (r.get("category") == "정시" or r.get("admission_type") == "정시"):
+        if r.get("category") in SKILL_CATEGORIES:
+            return None
+        my = naesin_on_cut if naesin_on_cut is not None \
+            else naesin_avg_on_cut(student)[0]
+        own = num(r.get("ipgyeol_naesin")) if features.IPGYEOL_ENABLED else None
+        if own is not None:
+            return BandCompare(my, own)
+        ref = _cut_ref(r)
+        return BandCompare(my, float(ref["cut"]), estimated=True) if ref else None
+    js, b, spec = r.get("js") or {}, student.get("baekbunwi") or {}, r.get("js_spec")
+    cuts = {"국어": js.get("pct_kor70"), "수학": js.get("pct_math70"),
+            "탐구": js.get("pct_tam70")}
+    blk, _ = js_pick_ratio(spec, r)
+    if blk:
+        ratio = blk.get("pct") or blk.get("areas") or {}
+        sv, cv = _weighted(b, ratio), _weighted(cuts, ratio)
+        if sv is not None and cv is not None:
+            return BandCompare(sv, cv, pct=True, weighted=True)
+    shape, _ = js_pick_shape(spec, r)
+    if shape:
+        sv, cv = _by_shape(shape, b), _by_shape(shape, cuts)
+        if sv is not None and cv is not None:
+            return BandCompare(sv, cv, pct=True, weighted=True)
+    cut = num(js.get("pct_avg70"))
+    return None if cut is None else BandCompare(_student_pct_avg(student), cut, pct=True)
 
 
 def run(student, univs=None, codes=None):
@@ -864,6 +1088,8 @@ def run(student, univs=None, codes=None):
 
 def summarize(r):
     """한 결과의 종합 판정 라벨."""
+    if r.get("eligibility_fail"):
+        return "지원자격 미충족"
     if not r["gyeyeol_match"]:
         return "계열불일치"
     if r.get("category") == "정시":
