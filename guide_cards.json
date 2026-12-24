@@ -1,6 +1,6 @@
 {
-  "version": 2026121801,
-  "checked": "2026-12-18",
+  "version": 2026122401,
+  "checked": "2026-12-24",
   "cards": [
     {
       "id": "fusion-no-rank",
@@ -62,6 +62,24 @@
       "sources": [
         {"name": "뉴시스", "date": "2026.06.14", "url": "https://www.newsis.com/view/NISX20260612_0003667413"}
       ]
+    },
+    {
+      "id": "mock-exam-august",
+      "status": "확정",
+      "for": {"min_target_year": 2028},
+      "title": "2027년 하반기 모의평가는 8월에 봅니다",
+      "body": "9월 초가 아니라 8월 넷째 주나 다섯째 주입니다. 수시 원서는 그 성적을 받은 뒤 9월 중순 이후에 냅니다. 정확한 날짜는 아직 나오지 않았습니다.",
+      "recheck": "2027-04-30",
+      "sources": [{"name": "머니투데이", "date": "2025.04.15", "url": "https://www.mt.co.kr/policy/2025/04/15/2025041508284679769"}]
+    },
+    {
+      "id": "credit-attendance",
+      "status": "확정",
+      "for": {"curriculum": "2022 개정"},
+      "title": "선택과목은 출석률만 채우면 학점을 받습니다",
+      "body": "수업의 3분의 2 이상 출석하면 됩니다. 공통과목은 학업성취율 40%도 채워야 합니다. 2026학년도 1·2학년부터 적용했고, 2027학년도에는 모든 학년에 적용할 예정입니다.",
+      "recheck": "2027-05-31",
+      "sources": [{"name": "대한민국 정책브리핑", "date": "2026.01.28", "url": "https://www.korea.kr/news/policyNewsView.do?newsId=148958710"}]
     },
     {
       "id": "rumor-absolute-grade",
