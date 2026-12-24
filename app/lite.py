@@ -2354,6 +2354,13 @@ class Lite(ctk.CTk):
                 rows.append(("2028 " + (e.get("topic") or ""),
                              "%s [%s]" % (e.get("text"), s.get("name") or e.get("src"))))
 
+        #  어디가 자료집의 학과별 권장과목 — 2022 개정 학생에게만. 판정과 무관하다
+        rec = x.get("rec_2028")
+        if rec and getattr(self, "curriculum_var", None) is not None \
+                and self.curriculum_var.get() == "2022":
+            rows.extend(engine.rec_lines(rec, (getattr(self, "_st", None) or {}).get("naesin") or ()))
+            rows.append(("└ 출처", "%s · 판정에 넣지 않음" % (rec.get("basis") or "")))
+
         # 수능최저 기준의 출처 — 이 학과 것인지, 전형 공통인지, 못 찾은 것인지
         mk = x.get("match")
         if mk:

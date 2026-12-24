@@ -282,14 +282,44 @@ BANDS = ["안정", "적정", "소신", "위험", "매우위험"]
 IPGYEOL_CUT_SYSTEM = 9
 
 
+#  5등급 평균 ↔ 9등급 평균. 실제 학생 성적에서 나온 값을 잇는다.
+#    1.0~3.0  경기진학지도협의회 배치표 — 63개교 16,110명, 고1 두 학기
+#             12과목. 1/12 간격 25점 (베리타스알파 2026.03.17)
+#    4.0      광주시교육청 — 51개교 10,800명 (교육을 비추다 2026.04.14)
+#    5.0      자료가 없어 _5TO9 의 값
+#  1.0 은 부산(세 학기) 1.28 · 경기 1.39 · 광주 1.51 로 갈린다. 가운데이고
+#  표가 가장 촘촘한 경기를 쓴다. 학기가 쌓일수록 낮아진다.
+_AVG_1TO3 = (
+    1.39, 1.53, 1.73, 1.87, 2.03, 2.18, 2.31, 2.45, 2.61,
+    2.73, 2.88, 3.00, 3.16, 3.28, 3.41, 3.54, 3.68, 3.80,
+    3.95, 4.08, 4.21, 4.34, 4.48, 4.61, 4.75,
+)
+AVG_5TO9 = tuple((1 + i / 12, v) for i, v in enumerate(_AVG_1TO3)) + (
+    (4.0, 6.59), (5.0, 8.3))
+
+
+def avg_5to9(avg):
+    """5등급제 **평균**을 9등급제 평균으로 옮긴다."""
+    if avg <= AVG_5TO9[0][0]:
+        return AVG_5TO9[0][1]
+    for (a, x), (b, y) in zip(AVG_5TO9, AVG_5TO9[1:]):
+        if avg <= b:
+            return round(x + (y - x) * (avg - a) / (b - a), 3)
+    return AVG_5TO9[-1][1]
+
+
 def naesin_avg_on_cut(student):
     """입결 컷과 견줄 내신 평균 — **컷의 체계(9등급)로 옮긴 뒤의 평균**.
 
     체질 ① 이후 학생 성적은 제 체계 그대로 엔진에 온다. 교과 환산은
     `gyogwa.to_scale_system` 이 표마다 옮겨 주지만, 밴드는 5등급 평균을
     9등급 컷에서 그대로 빼고 있었다. 5등급 2.10(≈9등급 3.03)이 컷 2.6
-    학과에서 '위험' 대신 '안정' 으로 나왔다. 옮기는 것은 **과목별로**다
-    — 평균을 옮기면 값이 다르다.
+    학과에서 '위험' 대신 '안정' 으로 나왔다.
+
+    **평균을 옮긴다.** 과목마다 옮기면(1등급=1.8) 전 과목 1등급이 1.8 이
+    된다. 그런 학생은 실제로 1.3~1.5 다 — 1등급(상위 10%) 안에서도 위쪽에
+    몰려 있기 때문이다. 대학 환산표에 넣을 때는 그대로 과목마다 옮긴다
+    (`gyogwa.to_scale_system`) — 표가 과목 등급을 묻는다.
 
     반환: (컷 체계 평균, 학생 체계 평균, 학생 체계)
     """
@@ -297,12 +327,8 @@ def naesin_avg_on_cut(student):
     own = _naesin_avg(student)
     if sys_ == IPGYEOL_CUT_SYSTEM or own is None:
         return own, own, sys_
-    moved = gyogwa.to_scale_system(student.get("naesin") or {},
-                                   sys_, IPGYEOL_CUT_SYSTEM)
-    #  옮길 길이 없으면(9→5 같은) 견주지 않는다
-    if moved is None:
-        return None, own, sys_
-    return _naesin_avg({"naesin": moved}), own, sys_
+    #  옮길 길이 없으면 견주지 않는다
+    return (avg_5to9(own) if sys_ == 5 else None), own, sys_
 
 
 #  ── 학생의 세 축 (모바일 student.dart 와 같은 규칙) ───────────────
@@ -381,6 +407,41 @@ def preview_2028_for(univ, unit):
         return None
     return {"as_of": pv.get("as_of"), "basis": pv.get("basis"),
             "sources": pv.get("sources"), "items": items}
+
+
+def rec_2028_for(univ, unit):
+    """이 학과의 2028 권장과목 (tools/curated_rec.py). 계산에는 쓰지 않는다."""
+    r = univ.get("rec_2028")
+    if not isinstance(r, dict):
+        return None
+    i = (r.get("map") or {}).get(unit.get("unit"))
+    rows = r.get("rows") or []
+    if not isinstance(i, int) or not 0 <= i < len(rows):
+        return None
+    return {"basis": r.get("basis"), "source": r.get("source"), "parts": rows[i]}
+
+
+def rec_lines(rec, taken=()):
+    """권장과목을 글로 → [(이름표, 글)]. 들은 과목에는 ✓ 를 붙인다."""
+    key = lambda s: str(s).replace(" ", "")
+    have = set(key(t) for t in taken)
+    out = []
+    for p in (rec or {}).get("parts") or []:
+        segs = []
+        for g in p.get("g") or []:
+            c, n, t = g.get("c") or [], g.get("n"), g.get("t") or ""
+            got = [x for x in c if key(x) in have]
+            #  제2외국어처럼 고를 것이 수십이면 들은 과목만 적는다
+            show = got if len(c) > 12 else c
+            body = " · ".join(("✓" if x in got else "") + x for x in show)
+            if n:
+                body = "%s %d과목 이상%s" % (t or "다음 중", n, ": " + body if body else "")
+            segs.append(body or t)
+        if p.get("x"):
+            segs.append(p["x"])
+        out.append(("핵심과목" if p.get("k") == "핵심" else "권장과목",
+                    " / ".join(segs)))
+    return out
 
 
 def eligibility_failure(elig, student):
@@ -955,6 +1016,7 @@ def eval_unit(univ, track, unit, student):
         "eligibility": elig,
         "eligibility_fail": elig_fail,
         "preview_2028": preview_2028_for(univ, unit),
+        "rec_2028": rec_2028_for(univ, unit),
         "band": band, "band_score": bscore, "band_basis": bbasis,
         # 이 판정이 무엇에 근거했는가 — 추정인지 작년 컷 대조인지
         "band_source": bsource,
